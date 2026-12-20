@@ -1,0 +1,579 @@
+name: RdpFree — RDP Session
+
+on:
+  workflow_dispatch:
+    inputs:
+      durasi_menit:
+        description: 'Total session minutes (10-720). Over 330 runs in parts.'
+        required: true
+        default: '560'
+        type: string
+      hostname:
+        description: 'Hostname prefix'
+        required: false
+        default: 'rdpfree'
+        type: string
+      rdp_user:
+        description: 'RDP username'
+        required: false
+        default: 'xyadmin'
+        type: string
+      runner:
+        description: 'Windows runner image'
+        required: false
+        default: 'windows-2022'
+        type: choice
+        options:
+          - windows-2022
+          - windows-2025
+          - windows-latest
+      storage_boost:
+        description: 'Free up disk space (remove toolcache and Android SDK)'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      runtimes:
+        description: 'Install VC++ / DirectX / .NET runtimes'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      fps_boost:
+        description: 'Boost FPS: power plan, RDP 60Hz, DWM, Game Mode, CPU priority'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      win10:
+        description: 'Windows 10 style look + dark mode'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      microphone:
+        description: 'Enable RDP microphone, camera and audio redirection'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      ekstra:
+        description: 'Install extra apps (7-Zip, Chrome)'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      grafis:
+        description: 'Mesa3D software OpenGL 4.6 (for Minecraft and games)'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      minecraft_java:
+        description: 'Install Minecraft Launcher + JDK 21 / JDK 8'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      minecraft_bedrock:
+        description: 'Install Minecraft Launcher (Bedrock tab)'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      roblox:
+        description: 'Put Roblox Player installer on the desktop'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      fivem:
+        description: 'Put FiveM installer on the desktop'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      steam:
+        description: 'Install Steam (for Euro Truck Simulator 2 etc.)'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      blender:
+        description: 'Install Blender'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      discord:
+        description: 'Install Discord'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: rdpfree-active-session
+  cancel-in-progress: false
+
+jobs:
+  rdp:
+    name: RDP Session (${{ inputs.runner || 'windows-2022' }})
+    runs-on: ${{ inputs.runner || 'windows-2022' }}
+    timeout-minutes: 360
+    env:
+      DUR: ${{ inputs.durasi_menit || '560' }}
+      HOSTNAME: ${{ inputs.hostname || 'rdpfree' }}
+      RDP_USER: ${{ inputs.rdp_user || 'xyadmin' }}
+      RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
+      TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
+
+    steps:
+      # ------------------------------------------------------------------
+      # 1. RDP user + port 3389
+      # ------------------------------------------------------------------
+      - name: Setup RDP (user + port 3389)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $user = $env:RDP_USER
+          $pass = $env:RDP_PASSWORD
+
+          if (-not $pass) {
+              $chars = (65..90) + (97..122) + (48..57)
+              $pass = -join ((1..16) | ForEach-Object { [char]($chars | Get-Random) })
+              $pass = $pass + 'aA1!'
+              Write-Host "RDP_PASSWORD secret not set. Generated password: $pass"
+          }
+
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name 'fDenyTSConnections' -Value 0 -Force
+          Enable-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue
+          netsh advfirewall firewall add rule name="RDP-3389" dir=in action=allow protocol=TCP localport=3389 | Out-Null
+          Restart-Service -Name TermService -Force
+
+          $secure = ConvertTo-SecureString $pass -AsPlainText -Force
+          if (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) {
+              Set-LocalUser -Name $user -Password $secure
+          } else {
+              New-LocalUser -Name $user -Password $secure -AccountNeverExpires | Out-Null
+          }
+          Add-LocalGroupMember -Group 'Administrators' -Member $user -ErrorAction SilentlyContinue
+          Add-LocalGroupMember -Group 'Remote Desktop Users' -Member $user -ErrorAction SilentlyContinue
+
+          Write-Host "RDP ready. User: $user"
+
+      # ------------------------------------------------------------------
+      # 2. Storage optimizer
+      # ------------------------------------------------------------------
+      - name: Optimize storage
+        if: ${{ (inputs.storage_boost || 'ya') != 'tidak' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $free = { [math]::Round((Get-PSDrive C).Free / 1GB, 1) }
+          Write-Host "Free space on C: before: $(& $free) GB"
+          foreach ($p in @('C:\hostedtoolcache\windows', 'C:\Android')) {
+              if (Test-Path $p) {
+                  Write-Host "Removing $p"
+                  Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue
+              }
+          }
+          Remove-Item -Path "$env:TEMP\*" -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host "Free space on C: after: $(& $free) GB"
+
+      # ------------------------------------------------------------------
+      # 3. Runtimes
+      # ------------------------------------------------------------------
+      - name: Runtimes (VC++ / DirectX / .NET)
+        if: ${{ (inputs.runtimes || 'ya') != 'tidak' }}
+        timeout-minutes: 20
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          choco install vcredist-all directx dotnet-desktopruntime -y --no-progress
+
+      # ------------------------------------------------------------------
+      # 4. FPS booster
+      # ------------------------------------------------------------------
+      - name: Boost FPS (Power Plan + RDP 60Hz + DWM + Game Mode + CPU priority)
+        if: ${{ (inputs.fps_boost || 'ya') != 'tidak' }}
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Continue'
+
+          function Set-Reg($path, $name, $value, $type = 'DWord') {
+              try {
+                  if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+                  New-ItemProperty -Path $path -Name $name -Value $value -PropertyType $type -Force | Out-Null
+              } catch { Write-Host "Skip $path\$name : $($_.Exception.Message)" }
+          }
+
+          Write-Host '[1/8] Power plan'
+          powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
+          powercfg /change monitor-timeout-ac 0
+          powercfg /change standby-timeout-ac 0
+          powercfg /change disk-timeout-ac 0
+          powercfg /hibernate off
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PERFBOOSTMODE 2
+          powercfg /setactive SCHEME_CURRENT
+
+          Write-Host '[2/8] RDP 60Hz + AVC444'
+          Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations' 'DWMFRAMEINTERVAL' 15
+          $ts = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+          Set-Reg $ts 'AVC444ModePreferred' 1
+          Set-Reg $ts 'AVCHardwareEncodePreferred' 1
+          Set-Reg $ts 'bEnumerateHWBeforeSW' 1
+          Set-Reg $ts 'ColorDepth' 4
+          Set-Reg $ts 'SelectTransport' 0
+          Set-Reg $ts 'MaxIdleTime' 0
+          Set-Reg $ts 'MaxDisconnectionTime' 0
+          Set-Reg $ts 'KeepAliveEnable' 1
+          Set-Reg $ts 'KeepAliveInterval' 1
+
+          Write-Host '[3/8] CPU priority'
+          Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' 'Win32PrioritySeparation' 38
+
+          Write-Host '[4/8] Game process priority'
+          $games = @('gta_sa.exe','samp.exe','javaw.exe','java.exe','Minecraft.Windows.exe',
+                     'RobloxPlayerBeta.exe','FiveM.exe','eurotrucks2.exe','MuMuPlayer.exe')
+          foreach ($g in $games) {
+              $p = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$g\PerfOptions"
+              Set-Reg $p 'CpuPriorityClass' 3
+          }
+
+          Write-Host '[5/8] Game Mode + visual effects'
+          Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR' 0
+
+          function Apply-UserTweaks($root) {
+              Set-Reg "$root\Software\Microsoft\GameBar" 'AutoGameModeEnabled' 1
+              Set-Reg "$root\Software\Microsoft\GameBar" 'AllowAutoGameMode' 1
+              Set-Reg "$root\System\GameConfigStore" 'GameDVR_Enabled' 0
+              Set-Reg "$root\Software\Microsoft\Windows\CurrentVersion\GameDVR" 'AppCaptureEnabled' 0
+              Set-Reg "$root\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" 'VisualFXSetting' 2
+              Set-Reg "$root\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" 'EnableTransparency' 0
+              Set-Reg "$root\Control Panel\Desktop\WindowMetrics" 'MinAnimate' '0' 'String'
+              Set-Reg "$root\Control Panel\Desktop" 'MenuShowDelay' '0' 'String'
+              Set-Reg "$root\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" 'TaskbarAnimations' 0
+              Set-Reg "$root\Software\Microsoft\Windows\DWM" 'EnableAeroPeek' 0
+          }
+
+          Apply-UserTweaks 'HKCU:'
+
+          try {
+              reg load HKU\DefaultUser 'C:\Users\Default\NTUSER.DAT' | Out-Null
+              Apply-UserTweaks 'Registry::HKEY_USERS\DefaultUser'
+              [gc]::Collect()
+              Start-Sleep -Seconds 2
+              reg unload HKU\DefaultUser | Out-Null
+          } catch { Write-Host "Default profile tweak skipped: $($_.Exception.Message)" }
+
+          Write-Host '[6/8] Background services'
+          foreach ($svc in @('SysMain','WSearch','DiagTrack')) {
+              try {
+                  Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
+                  Set-Service -Name $svc -StartupType Disabled -ErrorAction SilentlyContinue
+              } catch {}
+          }
+
+          Write-Host '[7/8] Defender real-time scan'
+          try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop } catch { Write-Host 'Defender change blocked, skipped.' }
+
+          Write-Host '[8/8] Restart RDP service'
+          try { Restart-Service -Name TermService -Force } catch {}
+
+          Write-Host 'FPS boost applied.'
+
+      # ------------------------------------------------------------------
+      # 5. Windows 10 look + dark mode + Explorer tweaks
+      # ------------------------------------------------------------------
+      - name: Windows 10 look, dark mode, Explorer tweaks
+        if: ${{ (inputs.win10 || 'ya') != 'tidak' }}
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          function Set-Reg($path, $name, $value, $type = 'DWord') {
+              try {
+                  if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+                  New-ItemProperty -Path $path -Name $name -Value $value -PropertyType $type -Force | Out-Null
+              } catch { Write-Host "Skip $path\$name : $($_.Exception.Message)" }
+          }
+
+          function Apply-Look($root) {
+              $theme = "$root\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+              Set-Reg $theme 'AppsUseLightTheme' 0
+              Set-Reg $theme 'SystemUsesLightTheme' 0
+              $adv = "$root\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+              Set-Reg $adv 'HideFileExt' 0
+              Set-Reg $adv 'Hidden' 1
+              Set-Reg $adv 'LaunchTo' 1
+              $icons = "$root\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"
+              Set-Reg $icons '{20D04FE0-3AEA-1069-A2D8-08002B30309D}' 0
+              Set-Reg $icons '{59031a47-3f72-44a7-89c5-5595fe6b30ee}' 0
+          }
+
+          Apply-Look 'HKCU:'
+          try {
+              reg load HKU\DefaultUser 'C:\Users\Default\NTUSER.DAT' | Out-Null
+              Apply-Look 'Registry::HKEY_USERS\DefaultUser'
+              [gc]::Collect()
+              Start-Sleep -Seconds 2
+              reg unload HKU\DefaultUser | Out-Null
+          } catch { Write-Host "Default profile look skipped: $($_.Exception.Message)" }
+
+          Write-Host 'Windows 10 look applied.'
+
+      # ------------------------------------------------------------------
+      # 6. Audio, microphone and camera over RDP
+      # ------------------------------------------------------------------
+      - name: Audio, microphone and camera for RDP
+        if: ${{ (inputs.microphone || 'ya') != 'tidak' }}
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          foreach ($svc in @('AudioEndpointBuilder','Audiosrv')) {
+              Set-Service -Name $svc -StartupType Automatic -ErrorAction SilentlyContinue
+              Start-Service -Name $svc -ErrorAction SilentlyContinue
+          }
+          $ts = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+          if (-not (Test-Path $ts)) { New-Item -Path $ts -Force | Out-Null }
+          New-ItemProperty -Path $ts -Name 'fDisableAudioCapture' -Value 0 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $ts -Name 'fDisableCam' -Value 0 -PropertyType DWord -Force | Out-Null
+          Restart-Service -Name TermService -Force -ErrorAction SilentlyContinue
+          Write-Host 'Audio, microphone and camera redirection enabled.'
+
+      # ------------------------------------------------------------------
+      # 7. Apps
+      # ------------------------------------------------------------------
+      - name: Extra apps (7-Zip, Chrome)
+        if: ${{ (inputs.ekstra || 'ya') != 'tidak' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          choco install 7zip googlechrome -y --no-progress
+
+      - name: Minecraft JDK 21 + JDK 8
+        if: ${{ (inputs.minecraft_java || 'tidak') == 'ya' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          choco install temurin21 temurin8 -y --no-progress
+
+      - name: Minecraft Launcher
+        if: ${{ (inputs.minecraft_java || 'tidak') == 'ya' || (inputs.minecraft_bedrock || 'tidak') == 'ya' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          choco install minecraft-launcher -y --no-progress
+
+      - name: Steam
+        if: ${{ (inputs.steam || 'tidak') == 'ya' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          choco install steam-client -y --no-progress
+
+      - name: Blender
+        if: ${{ (inputs.blender || 'tidak') == 'ya' }}
+        timeout-minutes: 20
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          choco install blender -y --no-progress
+
+      - name: Discord
+        if: ${{ (inputs.discord || 'tidak') == 'ya' }}
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          choco install discord -y --no-progress
+
+      - name: Roblox + FiveM installers on desktop
+        if: ${{ (inputs.roblox || 'tidak') == 'ya' || (inputs.fivem || 'tidak') == 'ya' }}
+        shell: pwsh
+        continue-on-error: true
+        env:
+          WANT_ROBLOX: ${{ inputs.roblox || 'tidak' }}
+          WANT_FIVEM: ${{ inputs.fivem || 'tidak' }}
+        run: |
+          $desk = 'C:\Users\Public\Desktop'
+          New-Item -ItemType Directory -Force -Path $desk | Out-Null
+          if ($env:WANT_ROBLOX -eq 'ya') {
+              Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxPlayerInstaller.exe' -OutFile "$desk\RobloxPlayerInstaller.exe"
+              Write-Host 'Roblox installer saved to the desktop.'
+          }
+          if ($env:WANT_FIVEM -eq 'ya') {
+              Invoke-WebRequest -Uri 'https://runtime.fivem.net/client/FiveM.exe' -OutFile "$desk\FiveM.exe"
+              Write-Host 'FiveM installer saved to the desktop.'
+          }
+
+      # ------------------------------------------------------------------
+      # 8. Mesa3D software OpenGL (best effort)
+      # ------------------------------------------------------------------
+      - name: Graphics (Mesa3D OpenGL 4.6, software)
+        if: ${{ (inputs.grafis || 'ya') != 'tidak' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hdr = @{ 'User-Agent' = 'rdp-workflow' }
+          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest' -Headers $hdr
+          $asset = $rel.assets | Where-Object { $_.name -like '*release-msvc.7z' } | Select-Object -First 1
+          if (-not $asset) { throw 'Mesa3D release asset not found.' }
+
+          $archive = Join-Path $env:TEMP $asset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+          $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+          & $sevenZip x $archive -o'C:\Mesa3D' -y | Out-Null
+
+          # Environment variables so Mesa reports OpenGL 4.6
+          [Environment]::SetEnvironmentVariable('GALLIUM_DRIVER', 'llvmpipe', 'Machine')
+          [Environment]::SetEnvironmentVariable('MESA_GL_VERSION_OVERRIDE', '4.6', 'Machine')
+          [Environment]::SetEnvironmentVariable('MESA_GLSL_VERSION_OVERRIDE', '460', 'Machine')
+
+          # Copy the Mesa DLLs next to the Java programs (app-local deploy)
+          $dlls = @('opengl32.dll','libgallium_wgl.dll','libglapi.dll')
+          $javaBins = Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -ErrorAction SilentlyContinue |
+              ForEach-Object { Join-Path $_.FullName 'bin' } | Where-Object { Test-Path $_ }
+          foreach ($bin in $javaBins) {
+              foreach ($d in $dlls) {
+                  $src = Join-Path 'C:\Mesa3D\x64' $d
+                  if (Test-Path $src) { Copy-Item $src $bin -Force }
+              }
+              Write-Host "Mesa copied to $bin"
+          }
+          Write-Host 'Mesa3D ready. Files are in C:\Mesa3D\x64'
+
+      # ------------------------------------------------------------------
+      # 9. Tailscale
+      # ------------------------------------------------------------------
+      - name: Setup Tailscale access
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          if (-not $env:TAILSCALE_AUTH_KEY) {
+              Write-Error 'Secret TAILSCALE_AUTH_KEY is not set.'
+              exit 1
+          }
+
+                    $msi = Join-Path $env:TEMP 'tailscale-setup.msi'
+          Invoke-WebRequest -Uri 'https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi' -OutFile $msi
+          Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/quiet', '/norestart' -Wait
+          Remove-Item $msi -Force
+
+          $tsExe = Join-Path (Join-Path $env:ProgramFiles 'Tailscale') 'tailscale.exe'
+          Start-Sleep -Seconds 5
+
+          $name = "$($env:HOSTNAME)-$($env:GITHUB_RUN_ID)"
+          & $tsExe up --authkey=$env:TAILSCALE_AUTH_KEY --hostname=$name --unattended
+
+          $ip = $null
+          for ($i = 0; $i -lt 12 -and -not $ip; $i++) {
+              $ip = (& $tsExe ip -4 2>$null | Select-Object -First 1)
+              if (-not $ip) { Start-Sleep -Seconds 5 }
+          }
+          if (-not $ip) { Write-Error 'Tailscale IP not assigned.'; exit 1 }
+
+          "TAILSCALE_IP=$ip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "=== RDP ACCESS ==="
+          Write-Host "Address : $ip"
+          Write-Host "Port    : 3389"
+          Write-Host "Username: $($env:RDP_USER)"
+          Write-Host "=================="
+
+      # ------------------------------------------------------------------
+      # 10. Keep the session alive
+      # ------------------------------------------------------------------
+      - name: Keep session alive (this part)
+        shell: pwsh
+        run: |
+          $perPart = 330
+          $total = 560
+          if ($env:DUR -match '^\d+$') { $total = [int]$env:DUR }
+          if ($total -gt 720) { $total = 720 }
+          if ($total -lt 10)  { $total = 10 }
+
+          $thisPart = [Math]::Min($total, $perPart)
+          $remaining = $total - $thisPart
+          "REMAINING=$remaining" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          $end = (Get-Date).AddMinutes($thisPart)
+          Write-Host "This part: $thisPart min (until $end). Remaining after this part: $remaining min."
+
+          while ((Get-Date) -lt $end) {
+              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] RDP active - IP: $($env:TAILSCALE_IP)"
+              Start-Sleep -Seconds 300
+          }
+
+      # ------------------------------------------------------------------
+      # 11. Start the next part if time remains
+      # ------------------------------------------------------------------
+      - name: Start next part (only if time remains)
+        if: ${{ success() }}
+        shell: pwsh
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUTS_JSON: ${{ toJson(inputs) }}
+        run: |
+          $rem = 0
+          if ($env:REMAINING -match '^\d+$') { $rem = [int]$env:REMAINING }
+          if ($rem -lt 10) {
+              Write-Host 'No time left. Session finished.'
+              exit 0
+          }
+          Write-Host "Starting next part: $rem min."
+
+          $in = $env:INPUTS_JSON | ConvertFrom-Json
+          $ghArgs = @('workflow', 'run', 'Remain.yml', '--ref', $env:REF_NAME, '-f', "durasi_menit=$rem")
+          foreach ($p in $in.PSObject.Properties) {
+              if ($p.Name -ne 'durasi_menit') {
+                  $ghArgs += '-f'
+                  $ghArgs += "$($p.Name)=$($p.Value)"
+              }
+          }
+          & gh @ghArgs
