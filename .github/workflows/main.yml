@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       durasi_menit:
-        description: 'Total session minutes (10-720). Over 330 runs in parts.'
+        description: 'Total session minutes (10-720). Over 345 runs in parts.'
         required: true
         default: '560'
         type: string
@@ -100,7 +100,15 @@ on:
           - ya
           - tidak
       roblox:
-        description: 'Put Roblox Player installer on the desktop'
+        description: 'Put Roblox Player installer on the desktop (Player will not launch in a VM)'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      roblox_studio:
+        description: 'Put Roblox Studio installer on the desktop'
         required: false
         default: 'tidak'
         type: choice
@@ -131,6 +139,24 @@ on:
         options:
           - ya
           - tidak
+      bluestacks:
+        description: 'Install BlueStacks 5 (needs virtualization, may not run on runners)'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      bluestacks_android:
+        description: 'BlueStacks image: Nougat32 (32-bit), Nougat64, Pie64, Rvc64 (Android 11)'
+        required: false
+        default: 'Nougat32'
+        type: choice
+        options:
+          - Nougat32
+          - Nougat64
+          - Pie64
+          - Rvc64
       discord:
         description: 'Install Discord'
         required: false
@@ -161,6 +187,29 @@ jobs:
       TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
 
     steps:
+      # ------------------------------------------------------------------
+      # 0. Start time + install helper (retries failed downloads 3 times)
+      # ------------------------------------------------------------------
+      - name: Record start time and create helper
+        shell: pwsh
+        run: |
+          "JOB_START=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Job started at $(Get-Date -Format 'HH:mm:ss')"
+
+          New-Item -ItemType Directory -Force -Path 'C:\ci' | Out-Null
+          @'
+          function Install-Retry {
+              param([string[]]$Packages)
+              for ($i = 1; $i -le 3; $i++) {
+                  choco install @Packages -y --no-progress
+                  if ($LASTEXITCODE -in 0, 3010) { return }
+                  Write-Host "Attempt $i failed. Retrying in 10 seconds..."
+                  Start-Sleep -Seconds 10
+              }
+              exit 1
+          }
+          '@ | Set-Content -Path 'C:\ci\retry.ps1' -Encoding UTF8
+
       # ------------------------------------------------------------------
       # 1. RDP user + port 3389
       # ------------------------------------------------------------------
@@ -196,38 +245,7 @@ jobs:
           Write-Host "RDP ready. User: $user"
 
       # ------------------------------------------------------------------
-      # 2. Storage optimizer
-      # ------------------------------------------------------------------
-      - name: Optimize storage
-        if: ${{ (inputs.storage_boost || 'ya') != 'tidak' }}
-        timeout-minutes: 15
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          $free = { [math]::Round((Get-PSDrive C).Free / 1GB, 1) }
-          Write-Host "Free space on C: before: $(& $free) GB"
-          foreach ($p in @('C:\hostedtoolcache\windows', 'C:\Android')) {
-              if (Test-Path $p) {
-                  Write-Host "Removing $p"
-                  Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue
-              }
-          }
-          Remove-Item -Path "$env:TEMP\*" -Recurse -Force -ErrorAction SilentlyContinue
-          Write-Host "Free space on C: after: $(& $free) GB"
-
-      # ------------------------------------------------------------------
-      # 3. Runtimes
-      # ------------------------------------------------------------------
-      - name: Runtimes (VC++ / DirectX / .NET)
-        if: ${{ (inputs.runtimes || 'ya') != 'tidak' }}
-        timeout-minutes: 20
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          choco install vcredist-all directx dotnet-desktopruntime -y --no-progress
-
-      # ------------------------------------------------------------------
-      # 4. FPS booster
+      # 2. FPS booster
       # ------------------------------------------------------------------
       - name: Boost FPS (Power Plan + RDP 60Hz + DWM + Game Mode + CPU priority)
         if: ${{ (inputs.fps_boost || 'ya') != 'tidak' }}
@@ -271,7 +289,7 @@ jobs:
 
           Write-Host '[4/8] Game process priority'
           $games = @('gta_sa.exe','samp.exe','javaw.exe','java.exe','Minecraft.Windows.exe',
-                     'RobloxPlayerBeta.exe','FiveM.exe','eurotrucks2.exe','MuMuPlayer.exe')
+                     'RobloxPlayerBeta.exe','FiveM.exe','eurotrucks2.exe','HD-Player.exe','blender.exe')
           foreach ($g in $games) {
               $p = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$g\PerfOptions"
               Set-Reg $p 'CpuPriorityClass' 3
@@ -303,8 +321,8 @@ jobs:
               reg unload HKU\DefaultUser | Out-Null
           } catch { Write-Host "Default profile tweak skipped: $($_.Exception.Message)" }
 
-          Write-Host '[6/8] Background services'
-          foreach ($svc in @('SysMain','WSearch','DiagTrack')) {
+          Write-Host '[6/8] Background services (search, telemetry, Windows Update)'
+          foreach ($svc in @('SysMain','WSearch','DiagTrack','wuauserv','UsoSvc')) {
               try {
                   Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
                   Set-Service -Name $svc -StartupType Disabled -ErrorAction SilentlyContinue
@@ -318,9 +336,10 @@ jobs:
           try { Restart-Service -Name TermService -Force } catch {}
 
           Write-Host 'FPS boost applied.'
+          exit 0
 
       # ------------------------------------------------------------------
-      # 5. Windows 10 look + dark mode + Explorer tweaks
+      # 3. Windows 10 look + dark mode + Explorer tweaks
       # ------------------------------------------------------------------
       - name: Windows 10 look, dark mode, Explorer tweaks
         if: ${{ (inputs.win10 || 'ya') != 'tidak' }}
@@ -357,9 +376,10 @@ jobs:
           } catch { Write-Host "Default profile look skipped: $($_.Exception.Message)" }
 
           Write-Host 'Windows 10 look applied.'
+          exit 0
 
       # ------------------------------------------------------------------
-      # 6. Audio, microphone and camera over RDP
+      # 4. Audio, microphone and camera over RDP
       # ------------------------------------------------------------------
       - name: Audio, microphone and camera for RDP
         if: ${{ (inputs.microphone || 'ya') != 'tidak' }}
@@ -376,117 +396,10 @@ jobs:
           New-ItemProperty -Path $ts -Name 'fDisableCam' -Value 0 -PropertyType DWord -Force | Out-Null
           Restart-Service -Name TermService -Force -ErrorAction SilentlyContinue
           Write-Host 'Audio, microphone and camera redirection enabled.'
+          exit 0
 
       # ------------------------------------------------------------------
-      # 7. Apps
-      # ------------------------------------------------------------------
-      - name: Extra apps (7-Zip, Chrome)
-        if: ${{ (inputs.ekstra || 'ya') != 'tidak' }}
-        timeout-minutes: 15
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          choco install 7zip googlechrome -y --no-progress
-
-      - name: Minecraft JDK 21 + JDK 8
-        if: ${{ (inputs.minecraft_java || 'tidak') == 'ya' }}
-        timeout-minutes: 15
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          choco install temurin21 temurin8 -y --no-progress
-
-      - name: Minecraft Launcher
-        if: ${{ (inputs.minecraft_java || 'tidak') == 'ya' || (inputs.minecraft_bedrock || 'tidak') == 'ya' }}
-        timeout-minutes: 15
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          choco install minecraft-launcher -y --no-progress
-
-      - name: Steam
-        if: ${{ (inputs.steam || 'tidak') == 'ya' }}
-        timeout-minutes: 15
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          choco install steam-client -y --no-progress
-
-      - name: Blender
-        if: ${{ (inputs.blender || 'tidak') == 'ya' }}
-        timeout-minutes: 20
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          choco install blender -y --no-progress
-
-      - name: Discord
-        if: ${{ (inputs.discord || 'tidak') == 'ya' }}
-        timeout-minutes: 10
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          choco install discord -y --no-progress
-
-      - name: Roblox + FiveM installers on desktop
-        if: ${{ (inputs.roblox || 'tidak') == 'ya' || (inputs.fivem || 'tidak') == 'ya' }}
-        shell: pwsh
-        continue-on-error: true
-        env:
-          WANT_ROBLOX: ${{ inputs.roblox || 'tidak' }}
-          WANT_FIVEM: ${{ inputs.fivem || 'tidak' }}
-        run: |
-          $desk = 'C:\Users\Public\Desktop'
-          New-Item -ItemType Directory -Force -Path $desk | Out-Null
-          if ($env:WANT_ROBLOX -eq 'ya') {
-              Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxPlayerInstaller.exe' -OutFile "$desk\RobloxPlayerInstaller.exe"
-              Write-Host 'Roblox installer saved to the desktop.'
-          }
-          if ($env:WANT_FIVEM -eq 'ya') {
-              Invoke-WebRequest -Uri 'https://runtime.fivem.net/client/FiveM.exe' -OutFile "$desk\FiveM.exe"
-              Write-Host 'FiveM installer saved to the desktop.'
-          }
-
-      # ------------------------------------------------------------------
-      # 8. Mesa3D software OpenGL (best effort)
-      # ------------------------------------------------------------------
-      - name: Graphics (Mesa3D OpenGL 4.6, software)
-        if: ${{ (inputs.grafis || 'ya') != 'tidak' }}
-        timeout-minutes: 15
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $hdr = @{ 'User-Agent' = 'rdp-workflow' }
-          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest' -Headers $hdr
-          $asset = $rel.assets | Where-Object { $_.name -like '*release-msvc.7z' } | Select-Object -First 1
-          if (-not $asset) { throw 'Mesa3D release asset not found.' }
-
-          $archive = Join-Path $env:TEMP $asset.name
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
-          $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
-          & $sevenZip x $archive -o'C:\Mesa3D' -y | Out-Null
-
-          # Environment variables so Mesa reports OpenGL 4.6
-          [Environment]::SetEnvironmentVariable('GALLIUM_DRIVER', 'llvmpipe', 'Machine')
-          [Environment]::SetEnvironmentVariable('MESA_GL_VERSION_OVERRIDE', '4.6', 'Machine')
-          [Environment]::SetEnvironmentVariable('MESA_GLSL_VERSION_OVERRIDE', '460', 'Machine')
-
-          # Copy the Mesa DLLs next to the Java programs (app-local deploy)
-          $dlls = @('opengl32.dll','libgallium_wgl.dll','libglapi.dll')
-          $javaBins = Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -ErrorAction SilentlyContinue |
-              ForEach-Object { Join-Path $_.FullName 'bin' } | Where-Object { Test-Path $_ }
-          foreach ($bin in $javaBins) {
-              foreach ($d in $dlls) {
-                  $src = Join-Path 'C:\Mesa3D\x64' $d
-                  if (Test-Path $src) { Copy-Item $src $bin -Force }
-              }
-              Write-Host "Mesa copied to $bin"
-          }
-          Write-Host 'Mesa3D ready. Files are in C:\Mesa3D\x64'
-
-      # ------------------------------------------------------------------
-      # 9. Tailscale
+      # 5. Tailscale (early, so you can connect while apps install)
       # ------------------------------------------------------------------
       - name: Setup Tailscale access
         shell: pwsh
@@ -498,7 +411,7 @@ jobs:
               exit 1
           }
 
-                    $msi = Join-Path $env:TEMP 'tailscale-setup.msi'
+          $msi = Join-Path $env:TEMP 'tailscale-setup.msi'
           Invoke-WebRequest -Uri 'https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi' -OutFile $msi
           Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/quiet', '/norestart' -Wait
           Remove-Item $msi -Force
@@ -523,32 +436,348 @@ jobs:
           Write-Host "Username: $($env:RDP_USER)"
           Write-Host "=================="
 
+          # Easy to read on a phone: shows on the run's Summary page (no password)
+          if ($env:GITHUB_STEP_SUMMARY) {
+              @('### RDP is ready',
+                "- **Address:** $ip",
+                '- **Port:** 3389',
+                "- **Username:** $($env:RDP_USER)",
+                '- **Password:** your RDP_PASSWORD secret',
+                '- Turn Tailscale on before connecting.') -join "`n" |
+                  Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
       # ------------------------------------------------------------------
-      # 10. Keep the session alive
+      # 6. Storage optimizer
+      # ------------------------------------------------------------------
+      - name: Optimize storage
+        if: ${{ (inputs.storage_boost || 'ya') != 'tidak' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $free = { [math]::Round((Get-PSDrive C).Free / 1GB, 1) }
+          Write-Host "Free space on C: before: $(& $free) GB"
+          foreach ($p in @('C:\hostedtoolcache\windows', 'C:\Android')) {
+              if (Test-Path $p) {
+                  Write-Host "Removing $p"
+                  Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue
+              }
+          }
+          Remove-Item -Path "$env:TEMP\*" -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host "Free space on C: after: $(& $free) GB"
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 7. Runtimes
+      # ------------------------------------------------------------------
+      - name: Runtimes (VC++ / DirectX / .NET)
+        if: ${{ (inputs.runtimes || 'ya') != 'tidak' }}
+        timeout-minutes: 20
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry 'vcredist-all','directx','dotnet-desktopruntime'
+
+      # ------------------------------------------------------------------
+      # 8. Apps
+      # ------------------------------------------------------------------
+      - name: Extra apps - 7-Zip
+        if: ${{ (inputs.ekstra || 'ya') != 'tidak' }}
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry '7zip'
+
+      - name: Extra apps - Chrome (direct download, fixes the checksum error)
+        if: ${{ (inputs.ekstra || 'ya') != 'tidak' }}
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+          if (Test-Path $chrome) {
+              Write-Host 'Chrome is already installed. Skipping.'
+              exit 0
+          }
+          $msi = Join-Path $env:TEMP 'chrome.msi'
+          Invoke-WebRequest -Uri 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -OutFile $msi
+          Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait
+          Remove-Item $msi -Force -ErrorAction SilentlyContinue
+          Write-Host 'Chrome installed.'
+          exit 0
+
+      - name: Minecraft JDK 21 + JDK 8
+        if: ${{ (inputs.minecraft_java || 'tidak') == 'ya' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry 'temurin21','temurin8'
+
+      - name: Minecraft Launcher
+        if: ${{ (inputs.minecraft_java || 'tidak') == 'ya' || (inputs.minecraft_bedrock || 'tidak') == 'ya' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry 'minecraft-launcher'
+
+      - name: Steam
+        if: ${{ (inputs.steam || 'tidak') == 'ya' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry 'steam-client'
+
+      - name: Blender
+        if: ${{ (inputs.blender || 'tidak') == 'ya' }}
+        timeout-minutes: 25
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry 'blender'
+
+      - name: Discord
+        if: ${{ (inputs.discord || 'tidak') == 'ya' }}
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry 'discord'
+
+      - name: Roblox + FiveM installers on desktop
+        if: ${{ (inputs.roblox || 'tidak') == 'ya' || (inputs.fivem || 'tidak') == 'ya' }}
+        shell: pwsh
+        continue-on-error: true
+        env:
+          WANT_ROBLOX: ${{ inputs.roblox || 'tidak' }}
+          WANT_FIVEM: ${{ inputs.fivem || 'tidak' }}
+        run: |
+          $desk = 'C:\Users\Public\Desktop'
+          New-Item -ItemType Directory -Force -Path $desk | Out-Null
+          if ($env:WANT_ROBLOX -eq 'ya') {
+              Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxPlayerInstaller.exe' -OutFile "$desk\RobloxPlayerInstaller.exe"
+              Write-Host 'Roblox installer saved to the desktop.'
+          }
+          if ($env:WANT_FIVEM -eq 'ya') {
+              Invoke-WebRequest -Uri 'https://runtime.fivem.net/client/FiveM.exe' -OutFile "$desk\FiveM.exe"
+              Write-Host 'FiveM installer saved to the desktop.'
+          }
+          exit 0
+
+      - name: Roblox Studio installer on desktop
+        if: ${{ (inputs.roblox_studio || 'tidak') == 'ya' }}
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $desk = 'C:\Users\Public\Desktop'
+          New-Item -ItemType Directory -Force -Path $desk | Out-Null
+          Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxStudioInstaller.exe' -OutFile "$desk\RobloxStudioInstaller.exe"
+          Write-Host 'Roblox Studio installer saved to the desktop.'
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 9. Mesa3D software OpenGL + helper for Minecraft
+      # ------------------------------------------------------------------
+      - name: Graphics (Mesa3D OpenGL 4.6, software)
+        if: ${{ (inputs.grafis || 'ya') != 'tidak' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+          if (-not (Test-Path $sevenZip)) {
+              . C:\ci\retry.ps1
+              Install-Retry '7zip'
+          }
+
+          $hdr = @{ 'User-Agent' = 'rdp-workflow' }
+          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest' -Headers $hdr
+          $asset = $rel.assets | Where-Object { $_.name -like '*release-msvc.7z' } | Select-Object -First 1
+          if (-not $asset) { throw 'Mesa3D release asset not found.' }
+
+          $archive = Join-Path $env:TEMP $asset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+          & $sevenZip x $archive -o'C:\Mesa3D' -y | Out-Null
+
+          [Environment]::SetEnvironmentVariable('GALLIUM_DRIVER', 'llvmpipe', 'Machine')
+          [Environment]::SetEnvironmentVariable('MESA_GL_VERSION_OVERRIDE', '4.6', 'Machine')
+          [Environment]::SetEnvironmentVariable('MESA_GLSL_VERSION_OVERRIDE', '460', 'Machine')
+
+          $dlls = @('opengl32.dll','libgallium_wgl.dll','libglapi.dll')
+          $javaBins = Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -ErrorAction SilentlyContinue |
+              ForEach-Object { Join-Path $_.FullName 'bin' } | Where-Object { Test-Path $_ }
+          foreach ($bin in $javaBins) {
+              foreach ($d in $dlls) {
+                  $src = Join-Path 'C:\Mesa3D\x64' $d
+                  if (Test-Path $src) { Copy-Item $src $bin -Force }
+              }
+              Write-Host "Mesa copied to $bin"
+          }
+
+          # Helper: copies Mesa into the Minecraft Launcher's own Java (created after the first launch)
+          $helper = @'
+          $dlls = 'opengl32.dll','libgallium_wgl.dll','libglapi.dll'
+          $src = 'C:\Mesa3D\x64'
+          $roots = @(
+              "$env:APPDATA\.minecraft\runtime",
+              "$env:LOCALAPPDATA\Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime",
+              'C:\Program Files (x86)\Minecraft Launcher\runtime'
+          )
+          $count = 0
+          foreach ($r in $roots) {
+              if (Test-Path $r) {
+                  Get-ChildItem $r -Filter javaw.exe -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+                      foreach ($d in $dlls) {
+                          Copy-Item (Join-Path $src $d) $_.DirectoryName -Force -ErrorAction SilentlyContinue
+                      }
+                      Write-Host "Mesa copied to $($_.DirectoryName)"
+                      $count++
+                  }
+              }
+          }
+          if ($count -eq 0) {
+              Write-Host 'No Minecraft Java runtime found yet.'
+              Write-Host 'Open the Minecraft Launcher, start Java Edition once so it downloads Java, close it, then run this again.'
+          } else {
+              Write-Host "Done. Mesa copied to $count place(s)."
+          }
+          Read-Host 'Press Enter to close'
+          '@
+          Set-Content -Path 'C:\Mesa3D\apply-mesa.ps1' -Value $helper -Encoding UTF8
+          Set-Content -Path 'C:\Users\Public\Desktop\Apply-Mesa-To-Minecraft.cmd' -Value "@echo off`r`npowershell -ExecutionPolicy Bypass -File C:\Mesa3D\apply-mesa.ps1" -Encoding ASCII
+
+          Write-Host 'Mesa3D ready. Files are in C:\Mesa3D\x64'
+
+      # ------------------------------------------------------------------
+      # 10. BlueStacks 5 (best effort, installs Nougat by default)
+      # ------------------------------------------------------------------
+      - name: BlueStacks 5 (best effort)
+        if: ${{ (inputs.bluestacks || 'tidak') == 'ya' }}
+        timeout-minutes: 30
+        shell: pwsh
+        continue-on-error: true
+        env:
+          BS_IMAGE: ${{ inputs.bluestacks_android || 'Nougat32' }}
+        run: |
+          $img = $env:BS_IMAGE
+          Write-Host "BlueStacks image: $img"
+
+          $cs = Get-CimInstance Win32_ComputerSystem
+          $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+          Write-Host "Hypervisor present: $($cs.HypervisorPresent)"
+          Write-Host "VT-x/AMD-V enabled in firmware: $($cpu.VirtualizationFirmwareEnabled)"
+          Write-Host "CPU: $($cpu.Name)"
+          if (-not $cpu.VirtualizationFirmwareEnabled -and -not $cs.HypervisorPresent) {
+              Write-Host 'WARNING: no virtualization detected. BlueStacks will probably not start.'
+          }
+
+          $dir = 'C:\BlueStacksSetup'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+
+          $setup = $null
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+              winget download -e --id BlueStack.BlueStacks -d $dir --accept-package-agreements --accept-source-agreements
+              $setup = Get-ChildItem $dir -Filter '*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+
+          if ($setup) {
+              Write-Host "Installer: $($setup.FullName)"
+
+              $bat = "@echo off`r`n`"$($setup.FullName)`" --defaultImageName $img --imageToLaunch $img`r`n"
+              Set-Content -Path 'C:\Users\Public\Desktop\Install-BlueStacks.cmd' -Value $bat -Encoding ASCII
+
+              $p = Start-Process -FilePath $setup.FullName `
+                  -ArgumentList @('-s', '--defaultImageName', $img, '--imageToLaunch', $img) -PassThru
+              if (-not $p.WaitForExit(1200000)) {
+                  Write-Host 'Installer took more than 20 minutes. Stopping it.'
+                  $p.Kill()
+              }
+          } else {
+              Write-Host 'winget not available. Trying Chocolatey.'
+              . C:\ci\retry.ps1
+              Install-Retry 'bluestacks'
+          }
+
+          $exe = Get-ChildItem 'C:\Program Files\BlueStacks_nxt*' -Filter 'HD-Player.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($exe) {
+              Write-Host "BlueStacks installed at: $($exe.FullName)"
+          } else {
+              Write-Host 'BlueStacks not found. On the RDP desktop, run Install-BlueStacks.cmd.'
+          }
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 11. Desktop shortcuts for installed apps
+      # ------------------------------------------------------------------
+      - name: Desktop shortcuts
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $desk = 'C:\Users\Public\Desktop'
+          New-Item -ItemType Directory -Force -Path $desk | Out-Null
+          $shell = New-Object -ComObject WScript.Shell
+
+          function New-Shortcut($name, $target) {
+              if (-not $target -or -not (Test-Path $target)) {
+                  Write-Host "Skip $name (not installed)"
+                  return
+              }
+              $lnk = $shell.CreateShortcut((Join-Path $desk "$name.lnk"))
+              $lnk.TargetPath = $target
+              $lnk.WorkingDirectory = Split-Path $target
+              $lnk.Save()
+              Write-Host "Shortcut created: $name"
+          }
+
+          $blender = Get-ChildItem 'C:\Program Files\Blender Foundation' -Filter blender.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          $bs = Get-ChildItem 'C:\Program Files\BlueStacks_nxt*' -Filter HD-Player.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+
+          New-Shortcut 'Blender' $blender.FullName
+          New-Shortcut 'BlueStacks 5' $bs.FullName
+          New-Shortcut 'Minecraft Launcher' 'C:\Program Files (x86)\Minecraft Launcher\MinecraftLauncher.exe'
+          New-Shortcut 'Steam' 'C:\Program Files (x86)\Steam\steam.exe'
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 12. Keep the session alive (counted from the job start)
       # ------------------------------------------------------------------
       - name: Keep session alive (this part)
         shell: pwsh
         run: |
-          $perPart = 330
+          $maxPart = 345
           $total = 560
           if ($env:DUR -match '^\d+$') { $total = [int]$env:DUR }
           if ($total -gt 720) { $total = 720 }
           if ($total -lt 10)  { $total = 10 }
 
-          $thisPart = [Math]::Min($total, $perPart)
+          $start = [DateTimeOffset]::FromUnixTimeSeconds([long]$env:JOB_START).UtcDateTime
+          $thisPart = [Math]::Min($total, $maxPart)
           $remaining = $total - $thisPart
           "REMAINING=$remaining" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-          $end = (Get-Date).AddMinutes($thisPart)
-          Write-Host "This part: $thisPart min (until $end). Remaining after this part: $remaining min."
+          $end = $start.AddMinutes($thisPart)
+          Write-Host "This part ends at $end UTC ($thisPart min after job start). Remaining after this part: $remaining min."
 
-          while ((Get-Date) -lt $end) {
+          while ((Get-Date).ToUniversalTime() -lt $end) {
               Write-Host "[$(Get-Date -Format 'HH:mm:ss')] RDP active - IP: $($env:TAILSCALE_IP)"
               Start-Sleep -Seconds 300
           }
 
       # ------------------------------------------------------------------
-      # 11. Start the next part if time remains
+      # 13. Start the next part if time remains
       # ------------------------------------------------------------------
       - name: Start next part (only if time remains)
         if: ${{ success() }}
