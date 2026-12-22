@@ -1,4 +1,4 @@
-name: RdpFree — RDP Session
+name: RdpFree — RDP5 Session
 
 on:
   workflow_dispatch:
@@ -396,7 +396,7 @@ jobs:
               Set-Reg "$root\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" 'TaskbarAnimations' 0
               Set-Reg "$root\Software\Microsoft\Windows\DWM" 'EnableAeroPeek' 0
           }
-          
+
           Apply-UserTweaks 'HKCU:'
 
           try {
@@ -464,7 +464,7 @@ jobs:
           Write-Host 'Windows 10 look applied.'
           exit 0
 
-      # ------------------------------------------------------------------
+          # ------------------------------------------------------------------
       # 4. Audio, microphone and camera over RDP
       # ------------------------------------------------------------------
       - name: Audio, microphone and camera for RDP
@@ -708,7 +708,7 @@ jobs:
           Write-Host 'Wallpaper selector added to the desktop.'
           exit 0
 
-      - name: Block live wallpaper apps (they lag over RDP)
+          - name: Block live wallpaper apps (they lag over RDP)
         shell: pwsh
         continue-on-error: true
         run: |
@@ -766,8 +766,8 @@ jobs:
           key: rdpstate-restore-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             rdpstate-
-            
-            - name: Apply restored files
+
+      - name: Apply restored files
         if: ${{ (inputs.save_state || 'ya') != 'tidak' }}
         timeout-minutes: 20
         shell: pwsh
@@ -968,7 +968,7 @@ jobs:
           Write-Host 'GeForce NOW installer saved to the desktop. Double-click it inside your RDP login to install.'
           exit 0
 
-      - name: GeForce NOW tuning (less CPU load so the stream does not freeze)
+          - name: GeForce NOW tuning (less CPU load so the stream does not freeze)
         if: ${{ (inputs.geforce_now || 'tidak') == 'ya' }}
         timeout-minutes: 5
         shell: pwsh
@@ -1117,7 +1117,7 @@ jobs:
           }
           exit 0
 
-- name: LDPlayer 9 (best effort)
+          - name: LDPlayer 9 (best effort)
         if: ${{ (inputs.ldplayer || 'tidak') == 'ya' }}
         timeout-minutes: 30
         shell: pwsh
@@ -1268,7 +1268,7 @@ jobs:
           Set-Content -Path 'C:\Users\Public\Desktop\Fix-OpenGL.cmd' -Value $cmd -Encoding ASCII
           exit 0
 
-      # ------------------------------------------------------------------
+          # ------------------------------------------------------------------
       # 13. Desktop shortcuts for installed apps
       # ------------------------------------------------------------------
       - name: Desktop shortcuts
@@ -1410,7 +1410,7 @@ jobs:
           }
           exit 0
 
-      - name: Save files for next time (upload to cache)
+          - name: Save files for next time (upload to cache)
         id: save
         if: ${{ always() && (inputs.save_state || 'ya') != 'tidak' && env.STATE_OK == '1' }}
         timeout-minutes: 20
