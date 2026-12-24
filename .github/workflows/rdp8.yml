@@ -1,0 +1,1853 @@
+name: RdpFree — RDP Session
+
+on:
+  workflow_dispatch:
+    inputs:
+      durasi_menit:
+        description: 'Total session minutes (10-720). Over 335 runs in parts.'
+        required: true
+        default: '560'
+        type: string
+      hostname:
+        description: 'Hostname prefix'
+        required: false
+        default: 'rdpfree'
+        type: string
+      rdp_user:
+        description: 'RDP username'
+        required: false
+        default: 'xyadmin'
+        type: string
+      runner:
+        description: 'Windows runner image'
+        required: false
+        default: 'windows-2022'
+        type: choice
+        options:
+          - windows-2022
+          - windows-2025
+          - windows-latest
+      save_state:
+        description: 'Your files: ya = restore old + save at end, baru = start fresh but save at end, tidak = do not restore or save'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - baru
+          - tidak
+      save_paths:
+        description: 'Extra folders to save, separated by ; (example: C:\Games;D:\Stuff). Your user files are always saved.'
+        required: false
+        default: ''
+        type: string
+      wallpaper:
+        description: 'Starting wallpaper: 1-4 = pictures, live1-live3 = live video wallpapers, acak = random picture, tidak = unchanged'
+        required: false
+        default: '1'
+        type: choice
+        options:
+          - '1'
+          - '2'
+          - '3'
+          - '4'
+          - live1
+          - live2
+          - live3
+          - acak
+          - tidak
+      storage_boost:
+        description: 'Free up disk space (remove toolcache and Android SDK)'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      runtimes:
+        description: 'Install VC++ / DirectX / .NET runtimes'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      fps_boost:
+        description: 'Boost FPS: power plan, RDP 60Hz, DWM, Game Mode, CPU priority'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      optimasi:
+        description: 'Extra optimizations: services, tasks, telemetry, browsers, network delay, CPU cores'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      win10:
+        description: 'Windows 10 style look + dark mode'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      microphone:
+        description: 'Enable RDP microphone, camera and audio redirection'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      ekstra:
+        description: 'Install extra apps (7-Zip, Chrome)'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      grafis:
+        description: 'Mesa3D software OpenGL 4.6 + automatic fix for emulators, Minecraft and Blender'
+        required: false
+        default: 'ya'
+        type: choice
+        options:
+          - ya
+          - tidak
+      mumu:
+        description: 'Install MuMu Player (best effort + official download link on desktop)'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      geforce_now:
+        description: 'GeForce NOW installer + browser link on desktop, and lighter settings so the stream does not freeze'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      minecraft_java:
+        description: 'Install Minecraft Launcher + JDK 21 / JDK 8'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      minecraft_bedrock:
+        description: 'Install Minecraft Launcher (Bedrock tab)'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      roblox:
+        description: 'Roblox installers on desktop: player (will not launch in a VM), studio, or keduanya (both)'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - tidak
+          - player
+          - studio
+          - keduanya
+      fivem:
+        description: 'Put FiveM installer on the desktop'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      steam:
+        description: 'Install Steam (for Euro Truck Simulator 2 etc.)'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      blender:
+        description: 'Install Blender'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+      discord:
+        description: 'Install Discord'
+        required: false
+        default: 'tidak'
+        type: choice
+        options:
+          - ya
+          - tidak
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: rdpfree-active-session
+  cancel-in-progress: false
+
+jobs:
+  rdp:
+    name: RDP Session (${{ inputs.runner || 'windows-2022' }})
+    runs-on: ${{ inputs.runner || 'windows-2022' }}
+    timeout-minutes: 360
+    env:
+      DUR: ${{ inputs.durasi_menit || '560' }}
+      HOSTNAME: ${{ inputs.hostname || 'rdpfree' }}
+      RDP_USER: ${{ inputs.rdp_user || 'xyadmin' }}
+      RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
+      TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
+      SAVE_STATE: ${{ inputs.save_state || 'ya' }}
+      EXTRA_SAVE_PATHS: ${{ inputs.save_paths || '' }}
+
+    steps:
+      # ------------------------------------------------------------------
+      # 0. Start time + helpers (download retries, MuMu installer helpers)
+      # ------------------------------------------------------------------
+      - name: Record start time and create helpers
+        shell: pwsh
+        run: |
+          "JOB_START=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Job started at $(Get-Date -Format 'HH:mm:ss')"
+
+          New-Item -ItemType Directory -Force -Path 'C:\ci' | Out-Null
+
+          @'
+          function Install-Retry {
+              param([string[]]$Packages)
+              for ($i = 1; $i -le 3; $i++) {
+                  choco install @Packages -y --no-progress
+                  if ($LASTEXITCODE -in 0, 3010) { return }
+                  Write-Host "Attempt $i failed. Retrying in 10 seconds..."
+                  Start-Sleep -Seconds 10
+              }
+              exit 1
+          }
+          '@ | Set-Content -Path 'C:\ci\retry.ps1' -Encoding UTF8
+
+          @'
+          function New-WebShortcut($name, $url) {
+              $desk = 'C:\Users\Public\Desktop'
+              New-Item -ItemType Directory -Force -Path $desk | Out-Null
+              Set-Content -Path (Join-Path $desk "$name.url") -Value "[InternetShortcut]`r`nURL=$url`r`n" -Encoding ASCII
+              Write-Host "Desktop link created: $name"
+          }
+
+          function Install-ViaWinget($query, $match) {
+              if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+                  Write-Host 'winget is not available on this runner.'
+                  return $false
+              }
+              $out = winget search $query --source winget --accept-source-agreements 2>$null | Out-String
+              foreach ($line in ($out -split "`r?`n")) {
+                  if ($line -match $match) {
+                      $m = [regex]::Match($line, '\s([A-Za-z0-9\-_]+\.[A-Za-z0-9\.\-_]+)\s')
+                      if ($m.Success) {
+                          $id = $m.Groups[1].Value
+                          Write-Host "Trying winget package: $id"
+                          winget install -e --id $id --silent --accept-package-agreements --accept-source-agreements
+                          if ($LASTEXITCODE -eq 0) { return $true }
+                      }
+                  }
+              }
+              return $false
+          }
+
+          function Install-ViaChoco($names) {
+              foreach ($n in $names) {
+                  $found = choco search $n --exact --limit-output 2>$null
+                  if ($found) {
+                      Write-Host "Trying Chocolatey package: $n"
+                      choco install $n -y --no-progress
+                      if ($LASTEXITCODE -in 0, 3010) { return $true }
+                  }
+              }
+              return $false
+          }
+          '@ | Set-Content -Path 'C:\ci\emu.ps1' -Encoding UTF8
+
+      # ------------------------------------------------------------------
+      # 1. RDP user + port 3389
+      # ------------------------------------------------------------------
+      - name: Setup RDP (user + port 3389)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $user = $env:RDP_USER
+          $pass = $env:RDP_PASSWORD
+
+          if (-not $pass) {
+              $chars = (65..90) + (97..122) + (48..57)
+              $pass = -join ((1..16) | ForEach-Object { [char]($chars | Get-Random) })
+              $pass = $pass + 'aA1!'
+              Write-Host "RDP_PASSWORD secret not set. Generated password: $pass"
+              "GEN_PASS=$pass" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name 'fDenyTSConnections' -Value 0 -Force
+          Enable-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue
+          netsh advfirewall firewall add rule name="RDP-3389" dir=in action=allow protocol=TCP localport=3389 | Out-Null
+          Restart-Service -Name TermService -Force
+
+          $secure = ConvertTo-SecureString $pass -AsPlainText -Force
+          if (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) {
+              Set-LocalUser -Name $user -Password $secure
+          } else {
+              New-LocalUser -Name $user -Password $secure -AccountNeverExpires | Out-Null
+          }
+          Add-LocalGroupMember -Group 'Administrators' -Member $user -ErrorAction SilentlyContinue
+          Add-LocalGroupMember -Group 'Remote Desktop Users' -Member $user -ErrorAction SilentlyContinue
+
+          Write-Host "RDP ready. User: $user"
+
+      # ------------------------------------------------------------------
+      # 2. FPS booster
+      # ------------------------------------------------------------------
+      - name: Boost FPS (Power Plan + RDP 60Hz + DWM + Game Mode + CPU priority)
+        if: ${{ (inputs.fps_boost || 'ya') != 'tidak' }}
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Continue'
+
+          function Set-Reg($path, $name, $value, $type = 'DWord') {
+              try {
+                  if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+                  New-ItemProperty -Path $path -Name $name -Value $value -PropertyType $type -Force | Out-Null
+              } catch { Write-Host "Skip $path\$name : $($_.Exception.Message)" }
+          }
+
+          Write-Host '[1/8] Power plan'
+          powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
+          powercfg /change monitor-timeout-ac 0
+          powercfg /change standby-timeout-ac 0
+          powercfg /change disk-timeout-ac 0
+          powercfg /hibernate off
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PERFBOOSTMODE 2
+          powercfg /setactive SCHEME_CURRENT
+
+          Write-Host '[2/8] RDP 60Hz + AVC444'
+          Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations' 'DWMFRAMEINTERVAL' 15
+          $ts = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+          Set-Reg $ts 'AVC444ModePreferred' 1
+          Set-Reg $ts 'AVCHardwareEncodePreferred' 1
+          Set-Reg $ts 'bEnumerateHWBeforeSW' 1
+          Set-Reg $ts 'ColorDepth' 4
+          Set-Reg $ts 'SelectTransport' 0
+          Set-Reg $ts 'MaxIdleTime' 0
+          Set-Reg $ts 'MaxDisconnectionTime' 0
+          Set-Reg $ts 'KeepAliveEnable' 1
+          Set-Reg $ts 'KeepAliveInterval' 1
+
+          Write-Host '[3/8] CPU priority'
+          Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' 'Win32PrioritySeparation' 38
+
+          Write-Host '[4/8] Game process priority'
+          $games = @('gta_sa.exe','samp.exe','javaw.exe','java.exe','Minecraft.Windows.exe',
+                     'RobloxPlayerBeta.exe','FiveM.exe','eurotrucks2.exe','dnplayer.exe',
+                     'HD-Player.exe','MuMuPlayer.exe','MuMuNxDevice.exe','blender.exe',
+                     'GeForceNOW.exe','GeForceNOWStreamer.exe')
+          foreach ($g in $games) {
+              $p = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$g\PerfOptions"
+              Set-Reg $p 'CpuPriorityClass' 3
+          }
+
+          Write-Host '[5/8] Game Mode + visual effects'
+          Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR' 0
+
+          function Apply-UserTweaks($root) {
+              Set-Reg "$root\Software\Microsoft\GameBar" 'AutoGameModeEnabled' 1
+              Set-Reg "$root\Software\Microsoft\GameBar" 'AllowAutoGameMode' 1
+              Set-Reg "$root\System\GameConfigStore" 'GameDVR_Enabled' 0
+              Set-Reg "$root\Software\Microsoft\Windows\CurrentVersion\GameDVR" 'AppCaptureEnabled' 0
+              Set-Reg "$root\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" 'VisualFXSetting' 2
+              Set-Reg "$root\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" 'EnableTransparency' 0
+              Set-Reg "$root\Control Panel\Desktop\WindowMetrics" 'MinAnimate' '0' 'String'
+              Set-Reg "$root\Control Panel\Desktop" 'MenuShowDelay' '0' 'String'
+              Set-Reg "$root\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" 'TaskbarAnimations' 0
+              Set-Reg "$root\Software\Microsoft\Windows\DWM" 'EnableAeroPeek' 0
+          }
+
+          Apply-UserTweaks 'HKCU:'
+
+          try {
+              reg load HKU\DefaultUser 'C:\Users\Default\NTUSER.DAT' | Out-Null
+              Apply-UserTweaks 'Registry::HKEY_USERS\DefaultUser'
+              [gc]::Collect()
+              Start-Sleep -Seconds 2
+              reg unload HKU\DefaultUser | Out-Null
+          } catch { Write-Host "Default profile tweak skipped: $($_.Exception.Message)" }
+
+          Write-Host '[6/8] Background services (search, telemetry, Windows Update)'
+          foreach ($svc in @('SysMain','WSearch','DiagTrack','wuauserv','UsoSvc')) {
+              try {
+                  Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
+                  Set-Service -Name $svc -StartupType Disabled -ErrorAction SilentlyContinue
+              } catch {}
+          }
+
+          Write-Host '[7/8] Defender real-time scan'
+          try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop } catch { Write-Host 'Defender change blocked, skipped.' }
+
+          Write-Host '[8/8] Restart RDP service'
+          try { Restart-Service -Name TermService -Force } catch {}
+
+          Write-Host 'FPS boost applied.'
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 2b. Extra optimizations
+      # ------------------------------------------------------------------
+      - name: Extra optimizations (services, tasks, telemetry, browsers, network, CPU)
+        if: ${{ (inputs.optimasi || 'ya') != 'tidak' }}
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          function Set-Reg($path, $name, $value, $type = 'DWord') {
+              try {
+                  if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+                  New-ItemProperty -Path $path -Name $name -Value $value -PropertyType $type -Force | Out-Null
+              } catch { Write-Host "Skip $name : $($_.Exception.Message)" }
+          }
+
+          Write-Host '[1/7] Server Manager and background maintenance tasks'
+          Set-Reg 'HKLM:\SOFTWARE\Microsoft\ServerManager' 'DoNotOpenServerManagerAtLogon' 1
+          $tasks = @(
+              '\Microsoft\Windows\Server Manager\ServerManager',
+              '\Microsoft\Windows\Defrag\ScheduledDefrag',
+              '\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser',
+              '\Microsoft\Windows\Application Experience\ProgramDataUpdater',
+              '\Microsoft\Windows\Customer Experience Improvement Program\Consolidator',
+              '\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip',
+              '\Microsoft\Windows\Windows Error Reporting\QueueReporting',
+              '\Microsoft\Windows\Windows Defender\Windows Defender Scheduled Scan',
+              '\Microsoft\Windows\Diagnosis\Scheduled'
+          )
+          foreach ($t in $tasks) { schtasks /Change /TN $t /DISABLE 2>$null | Out-Null }
+
+          Write-Host '[2/7] Unneeded services'
+          foreach ($svc in @('DoSvc', 'WerSvc', 'MapsBroker', 'lfsvc', 'WbioSrvc')) {
+              try {
+                  Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
+                  Set-Service -Name $svc -StartupType Disabled -ErrorAction SilentlyContinue
+              } catch {}
+          }
+
+          Write-Host '[3/7] Telemetry, error reporting, automatic updates, Defender policy'
+          Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection' 'AllowTelemetry' 0
+          Set-Reg 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' 'Disabled' 1
+          Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' 'NoAutoUpdate' 1
+          Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' 'DODownloadMode' 0
+          Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender' 'DisableAntiSpyware' 1
+          Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection' 'DisableRealtimeMonitoring' 1
+
+          Write-Host '[4/7] Browsers: do not keep running in the background'
+          Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'StartupBoostEnabled' 0
+          Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'BackgroundModeEnabled' 0
+          Set-Reg 'HKLM:\SOFTWARE\Policies\Google\Chrome' 'BackgroundModeEnabled' 0
+
+          Write-Host '[5/7] Disk: stop writing last-access times'
+          fsutil behavior set disablelastaccess 1 | Out-Null
+
+          Write-Host '[6/7] Network: lower delay'
+          netsh int tcp set global autotuninglevel=normal | Out-Null
+          netsh int tcp set global rss=enabled | Out-Null
+          $ifs = Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces' -ErrorAction SilentlyContinue
+          foreach ($i in $ifs) {
+              Set-Reg $i.PSPath 'TcpAckFrequency' 1
+              Set-Reg $i.PSPath 'TCPNoDelay' 1
+          }
+
+          Write-Host '[7/7] CPU: keep all cores awake'
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 100
+          powercfg /setactive SCHEME_CURRENT
+
+          Write-Host 'Extra optimizations applied.'
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 3. Windows 10 look + dark mode + Explorer tweaks
+      # ------------------------------------------------------------------
+      - name: Windows 10 look, dark mode, Explorer tweaks
+        if: ${{ (inputs.win10 || 'ya') != 'tidak' }}
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          function Set-Reg($path, $name, $value, $type = 'DWord') {
+              try {
+                  if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+                  New-ItemProperty -Path $path -Name $name -Value $value -PropertyType $type -Force | Out-Null
+              } catch { Write-Host "Skip $path\$name : $($_.Exception.Message)" }
+          }
+
+          function Apply-Look($root) {
+              $theme = "$root\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+              Set-Reg $theme 'AppsUseLightTheme' 0
+              Set-Reg $theme 'SystemUsesLightTheme' 0
+              $adv = "$root\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+              Set-Reg $adv 'HideFileExt' 0
+              Set-Reg $adv 'Hidden' 1
+              Set-Reg $adv 'LaunchTo' 1
+              $icons = "$root\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"
+              Set-Reg $icons '{20D04FE0-3AEA-1069-A2D8-08002B30309D}' 0
+              Set-Reg $icons '{59031a47-3f72-44a7-89c5-5595fe6b30ee}' 0
+          }
+
+          Apply-Look 'HKCU:'
+          try {
+              reg load HKU\DefaultUser 'C:\Users\Default\NTUSER.DAT' | Out-Null
+              Apply-Look 'Registry::HKEY_USERS\DefaultUser'
+              [gc]::Collect()
+              Start-Sleep -Seconds 2
+              reg unload HKU\DefaultUser | Out-Null
+          } catch { Write-Host "Default profile look skipped: $($_.Exception.Message)" }
+
+          Write-Host 'Windows 10 look applied.'
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 4. Audio, microphone and camera over RDP
+      # ------------------------------------------------------------------
+      - name: Audio, microphone and camera for RDP
+        if: ${{ (inputs.microphone || 'ya') != 'tidak' }}
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          foreach ($svc in @('AudioEndpointBuilder','Audiosrv')) {
+              Set-Service -Name $svc -StartupType Automatic -ErrorAction SilentlyContinue
+              Start-Service -Name $svc -ErrorAction SilentlyContinue
+          }
+          $ts = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+          if (-not (Test-Path $ts)) { New-Item -Path $ts -Force | Out-Null }
+          New-ItemProperty -Path $ts -Name 'fDisableAudioCapture' -Value 0 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $ts -Name 'fDisableCam' -Value 0 -PropertyType DWord -Force | Out-Null
+          Restart-Service -Name TermService -Force -ErrorAction SilentlyContinue
+          Write-Host 'Audio, microphone and camera redirection enabled.'
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 5. Tailscale (early, so you can connect while apps install)
+      # ------------------------------------------------------------------
+      - name: Setup Tailscale access
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          if (-not $env:TAILSCALE_AUTH_KEY) {
+              Write-Error 'Secret TAILSCALE_AUTH_KEY is not set.'
+              exit 1
+          }
+
+          $msi = Join-Path $env:TEMP 'tailscale-setup.msi'
+          Invoke-WebRequest -Uri 'https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi' -OutFile $msi
+          Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/quiet', '/norestart' -Wait
+          Remove-Item $msi -Force
+
+          $tsExe = Join-Path (Join-Path $env:ProgramFiles 'Tailscale') 'tailscale.exe'
+          Start-Sleep -Seconds 5
+
+          $name = "$($env:HOSTNAME)-$($env:GITHUB_RUN_ID)"
+          & $tsExe up --authkey=$env:TAILSCALE_AUTH_KEY --hostname=$name --unattended
+
+          $ip = $null
+          for ($i = 0; $i -lt 12 -and -not $ip; $i++) {
+              $ip = (& $tsExe ip -4 2>$null | Select-Object -First 1)
+              if (-not $ip) { Start-Sleep -Seconds 5 }
+          }
+          if (-not $ip) { Write-Error 'Tailscale IP not assigned.'; exit 1 }
+
+          "TAILSCALE_IP=$ip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "=== RDP ACCESS ==="
+          Write-Host "Address : $ip"
+          Write-Host "Port    : 3389"
+          Write-Host "Username: $($env:RDP_USER)"
+          Write-Host "=================="
+
+          if ($env:GITHUB_STEP_SUMMARY) {
+              @('### RDP is ready',
+                "- **Address:** $ip",
+                '- **Port:** 3389',
+                "- **Username:** $($env:RDP_USER)",
+                '- **Password:** your RDP_PASSWORD secret',
+                '- Turn Tailscale on before connecting.') -join "`n" |
+                  Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
+      # ------------------------------------------------------------------
+      # 5b. Wallpapers: pictures + live video wallpapers, fit to screen
+      # ------------------------------------------------------------------
+      - name: Checkout repository (to read your wallpapers)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Wallpapers (pictures + live videos, selection, fit to screen)
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        env:
+          WALLPAPER: ${{ inputs.wallpaper || '1' }}
+        run: |
+          $dst = 'C:\Wallpapers'
+          $desk = 'C:\Users\Public\Desktop'
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          New-Item -ItemType Directory -Force -Path $desk | Out-Null
+
+          # Collect pictures and live-*.mp4 videos from the "wallpapers" folder and from the repo root
+          $ws = $env:GITHUB_WORKSPACE
+          $cands = @()
+          if (Test-Path "$ws\wallpapers") { $cands += Get-ChildItem "$ws\wallpapers" -File }
+          $cands += Get-ChildItem $ws -File
+          foreach ($c in $cands) {
+              $isPic = $c.Extension -match '^\.(jpg|jpeg|png|bmp)$'
+              $isVid = ($c.Extension -eq '.mp4') -and ($c.Name -like 'live-*')
+              if ($isPic -or $isVid) { Copy-Item $c.FullName $dst -Force }
+          }
+
+          # Pictures = all images except the live-*.jpg poster frames
+          $imgs = @(Get-ChildItem $dst -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png|bmp)$' -and $_.Name -notlike 'live-*' } | Sort-Object Name)
+          $vids = @(Get-ChildItem $dst -File -Filter 'live-*.mp4' | Sort-Object Name)
+
+          if ($imgs.Count -eq 0 -and $vids.Count -eq 0) {
+              $note = @(
+                  'No wallpapers were found in your GitHub repo.',
+                  '',
+                  'Fix: open your repo on GitHub, tap Add file, then Upload files,',
+                  'choose your pictures (and live-*.mp4 + live-*.jpg for live wallpapers),',
+                  'commit, and start the workflow again.',
+                  '',
+                  'For this session: open Chrome here, sign in to GitHub, download the files,',
+                  'then use Settings > Personalization > Background > Browse.'
+              )
+              Set-Content -Path "$desk\NO-WALLPAPERS-FOUND.txt" -Value $note -Encoding UTF8
+              Write-Host 'No wallpapers found in the repo. A note was put on the desktop.'
+              exit 0
+          }
+          Write-Host "Pictures found: $($imgs.Count)"
+          $imgs | ForEach-Object { Write-Host " - $($_.Name)" }
+          Write-Host "Live videos found: $($vids.Count)"
+          $vids | ForEach-Object { Write-Host " - $($_.Name)" }
+
+          # Helper functions (Fill style = fits any screen size)
+          @'
+          if (-not ('Wall' -as [type])) {
+              Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class Wall { [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni); }'
+          }
+          function Set-Wallpaper($path) {
+              $k = 'HKCU:\Control Panel\Desktop'
+              Set-ItemProperty -Path $k -Name Wallpaper -Value $path
+              Set-ItemProperty -Path $k -Name WallpaperStyle -Value '10'
+              Set-ItemProperty -Path $k -Name TileWallpaper -Value '0'
+              [Wall]::SystemParametersInfo(20, 0, $path, 3) | Out-Null
+          }
+          function Stop-Live {
+              Get-Process mpv -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+          '@ | Set-Content -Path "$dst\lib.ps1" -Encoding UTF8
+
+          # Starts a live (video) wallpaper behind the desktop icons with mpv
+          @'
+          param([Parameter(Mandatory = $true)][string]$Video)
+
+          $log = 'C:\Wallpapers\live.log'
+          function Log($m) { try { Add-Content -Path $log -Value "$(Get-Date -Format 's') $m" } catch {} }
+
+          . C:\Wallpapers\lib.ps1
+
+          # Still picture first: if the video cannot start, this picture stays
+          $poster = [IO.Path]::ChangeExtension($Video, '.jpg')
+          if (Test-Path $poster) { Set-Wallpaper $poster }
+
+          $mpv = $null
+          if (Test-Path 'C:\mpv\mpv.exe') {
+              $mpv = 'C:\mpv\mpv.exe'
+          } else {
+              $hit = Get-ChildItem 'C:\mpv', 'C:\ProgramData\chocolatey\lib\mpv' -Filter mpv.exe -Recurse -ErrorAction SilentlyContinue |
+                  Select-Object -First 1
+              if ($hit) { $mpv = $hit.FullName }
+          }
+          if (-not $mpv) { Log 'mpv not found yet'; exit 0 }
+
+          # Without vulkan-1.dll mpv shows a system error popup, so do not start it
+          $vk = Test-Path (Join-Path $env:SystemRoot 'System32\vulkan-1.dll')
+          if (-not $vk) { $vk = Test-Path (Join-Path (Split-Path $mpv) 'vulkan-1.dll') }
+          if (-not $vk) { Log 'vulkan-1.dll is missing, so mpv was not started'; exit 0 }
+
+          if (-not ('WP' -as [type])) {
+              Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class WP {
+              public delegate bool EnumProc(IntPtr h, IntPtr l);
+              [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string t);
+              [DllImport("user32.dll")] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+              [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
+              [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
+              public static IntPtr GetWorkerW() {
+                  IntPtr progman = FindWindow("Progman", null);
+                  IntPtr res;
+                  SendMessageTimeout(progman, 0x052C, new IntPtr(0xD), new IntPtr(1), 0, 1000, out res);
+                  IntPtr worker = IntPtr.Zero;
+                  EnumWindows(delegate (IntPtr h, IntPtr l) {
+                      IntPtr shell = FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null);
+                      if (shell != IntPtr.Zero) {
+                          worker = FindWindowEx(IntPtr.Zero, h, "WorkerW", null);
+                      }
+                      return true;
+                  }, IntPtr.Zero);
+                  if (worker == IntPtr.Zero) {
+                      worker = FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
+                  }
+                  return worker;
+              }
+          }
+          "@
+          }
+
+          $wh = [WP]::GetWorkerW()
+          if ($wh -eq [IntPtr]::Zero) { Log 'Desktop window (WorkerW) not found'; exit 0 }
+
+          Stop-Live
+
+          # Try the lightest graphics modes one after another
+          $modes = @(
+              @('--gpu-api=d3d11'),
+              @('--gpu-context=angle'),
+              @('--gpu-api=opengl')
+          )
+          foreach ($mode in $modes) {
+              $mpvArgs = @("--wid=$($wh.ToInt64())", '--vo=gpu') + $mode + @(
+                  '--hwdec=no', '--profile=fast', '--loop-file=inf', '--no-audio', '--no-osc',
+                  '--osd-level=0', '--input-cursor=no', '--input-vo-keyboard=no',
+                  '--no-input-default-bindings', '--panscan=1.0', '--framedrop=vo',
+                  '--cache=no', '--really-quiet', '--title=LiveWallpaper', "`"$Video`"")
+              $p = Start-Process -FilePath $mpv -ArgumentList $mpvArgs -PassThru
+              Start-Sleep -Seconds 5
+              if ($p -and -not $p.HasExited) {
+                  try { $p.PriorityClass = 'BelowNormal' } catch {}
+                  Log "Live wallpaper running ($($mode -join ' '))"
+                  exit 0
+              }
+              Log "mpv stopped early with $($mode -join ' ')"
+          }
+          Log 'Could not start the live wallpaper. The still picture stays.'
+          '@ | Set-Content -Path "$dst\live.ps1" -Encoding UTF8
+
+          # Runs at login: starts the live wallpaper, or applies the chosen picture once
+          @'
+          . C:\Wallpapers\lib.ps1
+          $f = 'C:\Wallpapers\current.txt'
+          if (-not (Test-Path $f)) { exit 0 }
+          $p = (Get-Content $f -Raw).Trim()
+          if (-not $p -or -not (Test-Path $p)) { exit 0 }
+          if ($p -match '\.mp4$') {
+              & 'C:\Wallpapers\live.ps1' -Video $p
+          } else {
+              $marker = "C:\Wallpapers\applied-$($env:USERNAME).txt"
+              if (Test-Path $marker) { exit 0 }
+              Stop-Live
+              Set-Wallpaper $p
+              try { Set-Content -Path $marker -Value (Get-Date) } catch {}
+          }
+          '@ | Set-Content -Path "$dst\logon.ps1" -Encoding UTF8
+
+          # Stops the live wallpaper and keeps its still picture
+          @'
+          . C:\Wallpapers\lib.ps1
+          $f = 'C:\Wallpapers\current.txt'
+          $p = ''
+          if (Test-Path $f) { $p = (Get-Content $f -Raw).Trim() }
+          Stop-Live
+          if ($p -match '\.mp4$') {
+              $poster = [IO.Path]::ChangeExtension($p, '.jpg')
+              if (Test-Path $poster) {
+                  Set-Wallpaper $poster
+                  try { Set-Content -Path $f -Value $poster } catch {}
+              }
+          }
+          '@ | Set-Content -Path "$dst\live-off.ps1" -Encoding UTF8
+
+          # Light launcher: starts PowerShell only when something has to be done (almost no CPU)
+          $vbsLines = @(
+              'Set fso = CreateObject("Scripting.FileSystemObject")',
+              'Set net = CreateObject("WScript.Network")',
+              'Set sh = CreateObject("WScript.Shell")',
+              'cur = ""',
+              'If fso.FileExists("C:\Wallpapers\current.txt") Then',
+              '    Set f = fso.OpenTextFile("C:\Wallpapers\current.txt", 1)',
+              '    If Not f.AtEndOfStream Then cur = Trim(f.ReadLine())',
+              '    f.Close',
+              'End If',
+              'doit = False',
+              'If LCase(Right(cur, 4)) = ".mp4" Then',
+              '    Set wmi = GetObject("winmgmts:\\.\root\cimv2")',
+              '    Set procs = wmi.ExecQuery("Select * from Win32_Process Where Name=''mpv.exe''")',
+              '    If procs.Count = 0 Then doit = True',
+              'ElseIf cur <> "" And Not fso.FileExists("C:\Wallpapers\applied-" & net.UserName & ".txt") Then',
+              '    doit = True',
+              'End If',
+              'If doit Then sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Wallpapers\logon.ps1", 0, False'
+          )
+          Set-Content -Path "$dst\run-hidden.vbs" -Value ($vbsLines -join "`r`n") -Encoding ASCII
+
+          # Picker window: pictures and live wallpapers
+          @'
+          . C:\Wallpapers\lib.ps1
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+
+          $img = @(Get-ChildItem 'C:\Wallpapers' -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png|bmp)$' -and $_.Name -notlike 'live-*' } | Sort-Object Name)
+          $vid = @(Get-ChildItem 'C:\Wallpapers' -File -Filter 'live-*.mp4' | Sort-Object Name)
+
+          $map = @{}
+          $names = @()
+          foreach ($f in $img) { $map[$f.Name] = $f.FullName; $names += $f.Name }
+          foreach ($v in $vid) { $n = '[LIVE] ' + $v.BaseName; $map[$n] = $v.FullName; $names += $n }
+
+          $form = New-Object System.Windows.Forms.Form
+          $form.Text = 'Wallpaper selection'
+          $form.Size = New-Object System.Drawing.Size(780, 470)
+          $form.StartPosition = 'CenterScreen'
+
+          $list = New-Object System.Windows.Forms.ListBox
+          $list.Location = New-Object System.Drawing.Point(10, 10)
+          $list.Size = New-Object System.Drawing.Size(230, 380)
+          foreach ($n in $names) { [void]$list.Items.Add($n) }
+
+          $pic = New-Object System.Windows.Forms.PictureBox
+          $pic.Location = New-Object System.Drawing.Point(250, 10)
+          $pic.Size = New-Object System.Drawing.Size(500, 281)
+          $pic.SizeMode = 'Zoom'
+          $pic.BorderStyle = 'FixedSingle'
+
+          $apply = New-Object System.Windows.Forms.Button
+          $apply.Text = 'Apply wallpaper'
+          $apply.Location = New-Object System.Drawing.Point(250, 305)
+          $apply.Size = New-Object System.Drawing.Size(160, 40)
+
+          $off = New-Object System.Windows.Forms.Button
+          $off.Text = 'Stop live wallpaper'
+          $off.Location = New-Object System.Drawing.Point(420, 305)
+          $off.Size = New-Object System.Drawing.Size(180, 40)
+
+          $close = New-Object System.Windows.Forms.Button
+          $close.Text = 'Close'
+          $close.Location = New-Object System.Drawing.Point(610, 305)
+          $close.Size = New-Object System.Drawing.Size(100, 40)
+
+          $status = New-Object System.Windows.Forms.Label
+          $status.Location = New-Object System.Drawing.Point(250, 360)
+          $status.Size = New-Object System.Drawing.Size(500, 50)
+          $status.Text = 'Pictures use the Fill style, so they fit your screen. [LIVE] items are videos and use more CPU.'
+
+          $list.Add_SelectedIndexChanged({
+              if ($list.SelectedItem) {
+                  $p = $map[$list.SelectedItem]
+                  if ($p -match '\.mp4$') { $p = [IO.Path]::ChangeExtension($p, '.jpg') }
+                  if (Test-Path $p) {
+                      $bytes = [IO.File]::ReadAllBytes($p)
+                      $ms = New-Object IO.MemoryStream(, $bytes)
+                      $pic.Image = [System.Drawing.Image]::FromStream($ms)
+                  }
+              }
+          })
+          $apply.Add_Click({
+              if ($list.SelectedItem) {
+                  $p = $map[$list.SelectedItem]
+                  try { Set-Content -Path 'C:\Wallpapers\current.txt' -Value $p } catch {}
+                  if ($p -match '\.mp4$') {
+                      $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\Wallpapers\live.ps1', '-Video', "`"$p`"")
+                      Start-Process powershell.exe -WindowStyle Hidden -ArgumentList $a
+                      $status.Text = 'Starting the live wallpaper... it can take about 10 seconds.'
+                  } else {
+                      Stop-Live
+                      Set-Wallpaper $p
+                      $status.Text = "Applied: $($list.SelectedItem)"
+                  }
+              }
+          })
+          $off.Add_Click({
+              $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\Wallpapers\live-off.ps1')
+              Start-Process powershell.exe -WindowStyle Hidden -ArgumentList $a
+              $status.Text = 'Live wallpaper stopped. The still picture stays.'
+          })
+          $close.Add_Click({ $form.Close() })
+
+          $form.Controls.AddRange(@($list, $pic, $apply, $off, $close, $status))
+          if ($list.Items.Count -gt 0) { $list.SelectedIndex = 0 }
+          [void]$form.ShowDialog()
+          '@ | Set-Content -Path "$dst\selector.ps1" -Encoding UTF8
+
+          # Let every user change the choice
+          icacls $dst /grant 'Users:(OI)(CI)M' /T | Out-Null
+
+          # Starting wallpaper from the workflow option
+          $sel = $env:WALLPAPER
+          $choice = $null
+          if ($sel -eq 'acak') {
+              if ($imgs.Count -gt 0) { $choice = $imgs | Get-Random }
+          } elseif ($sel -match '^live(\d+)$') {
+              $i = [int]$Matches[1] - 1
+              if ($i -ge 0 -and $i -lt $vids.Count) { $choice = $vids[$i] }
+              else { Write-Host "Live wallpaper number $($i + 1) was not found in the repo." }
+          } elseif ($sel -match '^\d+$') {
+              $i = [int]$sel - 1
+              if ($i -ge 0 -and $i -lt $imgs.Count) { $choice = $imgs[$i] }
+              else { Write-Host "Picture number $($i + 1) was not found in the repo." }
+          }
+          if ($choice) {
+              Set-Content -Path "$dst\current.txt" -Value $choice.FullName
+              Write-Host "Starting wallpaper: $($choice.Name)"
+          }
+
+          # 1) Apply at every login
+          $run = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
+          New-ItemProperty -Path $run -Name 'WallpaperApply' -PropertyType String -Force `
+              -Value 'wscript.exe //B C:\Wallpapers\run-hidden.vbs' | Out-Null
+
+          # 2) Also for a user who is already logged in (cheap check every 2 minutes)
+          $tr = 'wscript.exe //B C:\Wallpapers\run-hidden.vbs'
+          $who = "$env:COMPUTERNAME\$env:RDP_USER"
+          schtasks /Create /TN 'WallpaperApplyUser' /SC MINUTE /MO 2 /RU $who /IT /TR $tr /F
+
+          # Desktop launchers
+          $cmd = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Wallpapers\selector.ps1`r`n"
+          Set-Content -Path "$desk\Wallpaper-Selector.cmd" -Value $cmd -Encoding ASCII
+          if ($vids.Count -gt 0) {
+              $off = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Wallpapers\live-off.ps1`r`n"
+              Set-Content -Path "$desk\Live-Wallpaper-Off.cmd" -Value $off -Encoding ASCII
+          }
+          Write-Host 'Wallpaper selector added to the desktop.'
+          exit 0
+
+      - name: Live wallpaper engine (mpv) + smoother RDP
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        env:
+          WALLPAPER: ${{ inputs.wallpaper || '1' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $videos = @(Get-ChildItem 'C:\Wallpapers' -File -Filter 'live-*.mp4' -ErrorAction SilentlyContinue)
+          if ($videos.Count -eq 0) {
+              Write-Host 'No live-*.mp4 videos in the repo. Skipping the live wallpaper engine.'
+              exit 0
+          }
+
+          $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+          if (-not (Test-Path $sevenZip)) {
+              . C:\ci\retry.ps1
+              Install-Retry '7zip'
+          }
+
+          $ok = Test-Path 'C:\mpv\mpv.exe'
+          if (-not $ok) {
+              try {
+                  $hdr = @{ 'User-Agent' = 'rdp-workflow'; 'Authorization' = "Bearer $env:GH_TOKEN" }
+                  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest' -Headers $hdr
+                  $asset = $rel.assets | Where-Object { $_.name -match '^mpv-x86_64-\d{8}-git-.*\.7z$' } | Select-Object -First 1
+                  if ($asset) {
+                      $archive = Join-Path $env:TEMP $asset.name
+                      Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+                      & $sevenZip x $archive -o'C:\mpv' -y | Out-Null
+                      $ok = Test-Path 'C:\mpv\mpv.exe'
+                  }
+              } catch { Write-Host "mpv download failed: $($_.Exception.Message)" }
+          }
+          if (-not $ok) {
+              Write-Host 'Trying Chocolatey for mpv.'
+              . C:\ci\retry.ps1
+              Install-Retry 'mpv'
+          }
+          Write-Host "mpv ready: $(Test-Path 'C:\mpv\mpv.exe')"
+
+          # mpv needs vulkan-1.dll (the Vulkan loader). A VM without a graphics card does not have it.
+          $vk = Join-Path $env:SystemRoot 'System32\vulkan-1.dll'
+          if (-not (Test-Path $vk)) {
+              Write-Host 'Installing the Vulkan runtime (provides vulkan-1.dll)'
+              try {
+                  $rt = Join-Path $env:TEMP 'vulkan-runtime.exe'
+                  Invoke-WebRequest -Uri 'https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime.exe' -OutFile $rt
+                  $p = Start-Process -FilePath $rt -ArgumentList '/S' -PassThru
+                  if (-not $p.WaitForExit(180000)) { $p.Kill() }
+              } catch { Write-Host "Vulkan runtime installer failed: $($_.Exception.Message)" }
+          }
+          if (-not (Test-Path $vk)) {
+              Write-Host 'Trying the Vulkan runtime components zip instead'
+              try {
+                  $zip = Join-Path $env:TEMP 'vulkan-components.zip'
+                  $out = Join-Path $env:TEMP 'vulkan-components'
+                  Invoke-WebRequest -Uri 'https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip' -OutFile $zip
+                  Expand-Archive -Path $zip -DestinationPath $out -Force
+                  $dll = Get-ChildItem $out -Filter 'vulkan-1.dll' -Recurse -ErrorAction SilentlyContinue |
+                      Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+                  if ($dll) { Copy-Item $dll.FullName 'C:\mpv\vulkan-1.dll' -Force }
+              } catch { Write-Host "Vulkan components download failed: $($_.Exception.Message)" }
+          }
+          Write-Host "vulkan-1.dll in System32: $(Test-Path $vk), next to mpv: $(Test-Path 'C:\mpv\vulkan-1.dll')"
+
+          # Smoother RDP while a live wallpaper is the starting wallpaper:
+          # 30 fps and AVC420 need much less CPU than 60 fps AVC444
+          if ($env:WALLPAPER -like 'live*') {
+              $ts = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+              if (-not (Test-Path $ts)) { New-Item -Path $ts -Force | Out-Null }
+              New-ItemProperty -Path $ts -Name 'AVC444ModePreferred' -Value 0 -PropertyType DWord -Force | Out-Null
+              $ws = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations'
+              New-ItemProperty -Path $ws -Name 'DWMFRAMEINTERVAL' -Value 33 -PropertyType DWord -Force | Out-Null
+              Write-Host 'RDP set to 30 fps / AVC420 for a smoother live wallpaper. Reconnect RDP once to apply it.'
+          }
+          exit 0
+
+      - name: Block live wallpaper apps (they lag over RDP)
+        if: ${{ !startsWith(inputs.wallpaper || '1', 'live') }}
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force -Path 'C:\Wallpapers' | Out-Null
+          @'
+          Get-Process -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -match '^(wallpaper32|wallpaper64|wallpaperservice32|wallpaperservice32_c|webwallpaper32|Lively)' } |
+              Stop-Process -Force -ErrorAction SilentlyContinue
+          '@ | Set-Content -Path 'C:\Wallpapers\stop-live-wallpaper.ps1' -Encoding UTF8
+
+          $tr = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Wallpapers\stop-live-wallpaper.ps1'
+          schtasks /Create /TN 'StopLiveWallpaper' /SC MINUTE /MO 2 /RU SYSTEM /RL HIGHEST /TR $tr /F
+          Write-Host 'Wallpaper Engine / Lively are closed automatically every 2 minutes.'
+          Write-Host 'To allow them again, run: schtasks /Delete /TN StopLiveWallpaper /F'
+          exit 0
+
+      - name: Remove the Service Fabric popup
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Get-Process -Name 'ServiceFabricLocalClusterManager' -ErrorAction SilentlyContinue |
+              Stop-Process -Force -ErrorAction SilentlyContinue
+
+          $runKeys = @(
+              'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run',
+              'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'
+          )
+          foreach ($k in $runKeys) {
+              if (Test-Path $k) {
+                  $props = Get-ItemProperty $k
+                  foreach ($p in $props.PSObject.Properties) {
+                      if ($p.Value -is [string] -and $p.Value -match 'ServiceFabric') {
+                          Remove-ItemProperty -Path $k -Name $p.Name -ErrorAction SilentlyContinue
+                          Write-Host "Removed startup entry: $($p.Name)"
+                      }
+                  }
+              }
+          }
+
+          $startup = 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup'
+          Get-ChildItem $startup -Filter '*ServiceFabric*' -ErrorAction SilentlyContinue |
+              Remove-Item -Force -ErrorAction SilentlyContinue
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 6. Restore the files saved by the previous session (only when save_state = ya)
+      # ------------------------------------------------------------------
+      - name: Restore saved files (download from cache)
+        id: restore
+        if: ${{ (inputs.save_state || 'ya') == 'ya' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\RDPState
+          key: rdpstate-restore-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            rdpstate-
+
+      - name: Apply restored files
+        if: ${{ (inputs.save_state || 'ya') == 'ya' }}
+        timeout-minutes: 20
+        shell: pwsh
+        continue-on-error: true
+        env:
+          CACHE_HIT: ${{ steps.restore.outputs.cache-matched-key }}
+        run: |
+          if (-not $env:CACHE_HIT) {
+              Write-Host 'No saved files found. This looks like a first run.'
+              exit 0
+          }
+          Write-Host "Restoring from save: $($env:CACHE_HIT)"
+
+          $stage = 'C:\RDPState'
+          $user = $env:RDP_USER
+          $pass = if ($env:RDP_PASSWORD) { $env:RDP_PASSWORD } else { $env:GEN_PASS }
+          $prof = "C:\Users\$user"
+
+          # Make sure the user's profile folder exists (Windows creates it on first login)
+          if (-not (Test-Path $prof) -and $pass) {
+              try {
+                  $sec = ConvertTo-SecureString $pass -AsPlainText -Force
+                  $cred = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$user", $sec)
+                  Start-Process -FilePath cmd.exe -ArgumentList '/c', 'exit' -Credential $cred -LoadUserProfile -WindowStyle Hidden -Wait
+              } catch { Write-Host "Could not pre-create the profile: $($_.Exception.Message)" }
+          }
+
+          if (Test-Path "$stage\profile") {
+              if (Test-Path $prof) {
+                  robocopy "$stage\profile" $prof /E /R:1 /W:1 /NFL /NDL /NP /XJ | Out-Null
+                  Write-Host "User files restored to $prof"
+              } else {
+                  $alt = 'C:\Users\Public\RestoredFiles'
+                  robocopy "$stage\profile" $alt /E /R:1 /W:1 /NFL /NDL /NP /XJ | Out-Null
+                  Write-Host "Profile not ready yet. Files restored to $alt (copy them to your folders)."
+              }
+          }
+
+          # Extra folders
+          $mapFile = "$stage\extra\map.json"
+          if (Test-Path $mapFile) {
+              $map = Get-Content $mapFile -Raw | ConvertFrom-Json
+              foreach ($p in $map.PSObject.Properties) {
+                  $src = Join-Path "$stage\extra" $p.Name
+                  if (Test-Path $src) {
+                      robocopy $src $p.Value /E /R:1 /W:1 /NFL /NDL /NP /XJ | Out-Null
+                      Write-Host "Restored $($p.Value)"
+                  }
+              }
+          }
+          Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 7. Storage optimizer
+      # ------------------------------------------------------------------
+      - name: Optimize storage
+        if: ${{ (inputs.storage_boost || 'ya') != 'tidak' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $free = { [math]::Round((Get-PSDrive C).Free / 1GB, 1) }
+          Write-Host "Free space on C: before: $(& $free) GB"
+          foreach ($p in @('C:\hostedtoolcache\windows', 'C:\Android')) {
+              if (Test-Path $p) {
+                  Write-Host "Removing $p"
+                  Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue
+              }
+          }
+          Remove-Item -Path "$env:TEMP\*" -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host "Free space on C: after: $(& $free) GB"
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 8. Runtimes
+      # ------------------------------------------------------------------
+      - name: Runtimes (VC++ / DirectX / .NET)
+        if: ${{ (inputs.runtimes || 'ya') != 'tidak' }}
+        timeout-minutes: 20
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry 'vcredist-all','directx','dotnet-desktopruntime'
+
+      # ------------------------------------------------------------------
+      # 9. Apps
+      # ------------------------------------------------------------------
+      - name: Extra apps - 7-Zip
+        if: ${{ (inputs.ekstra || 'ya') != 'tidak' }}
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry '7zip'
+
+      - name: Extra apps - Chrome (direct download, fixes the checksum error)
+        if: ${{ (inputs.ekstra || 'ya') != 'tidak' }}
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+          if (Test-Path $chrome) {
+              Write-Host 'Chrome is already installed. Skipping.'
+              exit 0
+          }
+          $msi = Join-Path $env:TEMP 'chrome.msi'
+          Invoke-WebRequest -Uri 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -OutFile $msi
+          Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait
+          Remove-Item $msi -Force -ErrorAction SilentlyContinue
+          Write-Host 'Chrome installed.'
+          exit 0
+
+      - name: Minecraft JDK 21 + JDK 8
+        if: ${{ (inputs.minecraft_java || 'tidak') == 'ya' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry 'temurin21','temurin8'
+
+      - name: Minecraft Launcher
+        if: ${{ (inputs.minecraft_java || 'tidak') == 'ya' || (inputs.minecraft_bedrock || 'tidak') == 'ya' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry 'minecraft-launcher'
+
+      - name: Steam
+        if: ${{ (inputs.steam || 'tidak') == 'ya' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry 'steam-client'
+
+      - name: Blender
+        if: ${{ (inputs.blender || 'tidak') == 'ya' }}
+        timeout-minutes: 25
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry 'blender'
+
+      - name: Discord
+        if: ${{ (inputs.discord || 'tidak') == 'ya' }}
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\retry.ps1
+          Install-Retry 'discord'
+
+      - name: Roblox + FiveM installers on desktop
+        if: ${{ (inputs.roblox || 'tidak') != 'tidak' || (inputs.fivem || 'tidak') == 'ya' }}
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        env:
+          WANT_ROBLOX: ${{ inputs.roblox || 'tidak' }}
+          WANT_FIVEM: ${{ inputs.fivem || 'tidak' }}
+        run: |
+          $desk = 'C:\Users\Public\Desktop'
+          New-Item -ItemType Directory -Force -Path $desk | Out-Null
+          if ($env:WANT_ROBLOX -in 'player', 'keduanya') {
+              Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxPlayerInstaller.exe' -OutFile "$desk\RobloxPlayerInstaller.exe"
+              Write-Host 'Roblox Player installer saved to the desktop (it will not launch in a VM).'
+          }
+          if ($env:WANT_ROBLOX -in 'studio', 'keduanya') {
+              Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxStudioInstaller.exe' -OutFile "$desk\RobloxStudioInstaller.exe"
+              Write-Host 'Roblox Studio installer saved to the desktop.'
+          }
+          if ($env:WANT_FIVEM -eq 'ya') {
+              Invoke-WebRequest -Uri 'https://runtime.fivem.net/client/FiveM.exe' -OutFile "$desk\FiveM.exe"
+              Write-Host 'FiveM installer saved to the desktop.'
+          }
+          exit 0
+
+      - name: GeForce NOW installer + browser link on desktop
+        if: ${{ (inputs.geforce_now || 'tidak') == 'ya' }}
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\emu.ps1
+          $desk = 'C:\Users\Public\Desktop'
+          New-Item -ItemType Directory -Force -Path $desk | Out-Null
+          Invoke-WebRequest -Uri 'https://download.nvidia.com/gfnpc/GeForceNOW-release.exe' -OutFile "$desk\GeForceNOW-Installer.exe"
+          New-WebShortcut 'GeForce NOW (browser version)' 'https://play.geforcenow.com'
+          Write-Host 'GeForce NOW installer saved to the desktop. Double-click it inside your RDP login to install.'
+          exit 0
+
+      - name: GeForce NOW tuning (less CPU load so the stream does not freeze)
+        if: ${{ (inputs.geforce_now || 'tidak') == 'ya' }}
+        timeout-minutes: 5
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          function Set-Reg($path, $name, $value) {
+              try {
+                  if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+                  New-ItemProperty -Path $path -Name $name -Value $value -PropertyType DWord -Force | Out-Null
+              } catch { Write-Host "Skip $name : $($_.Exception.Message)" }
+          }
+
+          # 1) GeForce NOW gets the CPU first (applies every time it starts)
+          $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
+          foreach ($n in @('GeForceNOW.exe', 'GeForceNOWStreamer.exe')) {
+              Set-Reg "$ifeo\$n\PerfOptions" 'CpuPriorityClass' 3
+          }
+
+          # 2) Lighter RDP: 30 fps and AVC420 (much less CPU than 60 fps AVC444).
+          #    This replaces the 60 fps setting while GeForce NOW is turned on.
+          $ts = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+          Set-Reg $ts 'AVC444ModePreferred' 0
+          Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations' 'DWMFRAMEINTERVAL' 33
+
+          # 3) Tips file on the desktop
+          $tips = @(
+              'GeForce NOW on this VM - settings that help the stream not to freeze',
+              '',
+              '1. In GeForce NOW open Settings, then Streaming Quality, then Custom:',
+              '   - Resolution 1280x720 (or lower)',
+              '   - 30 FPS',
+              '   - Bitrate about 8 to 10 Mbps',
+              '   - If there is a video codec choice, pick H.264',
+              '   (names can differ a little between versions)',
+              '2. Play in a smaller window, not full screen. RDP then has less to send.',
+              '3. Close Chrome, Blender, emulators and anything else you are not using.',
+              '4. Choose the server region closest to the VM if the app offers it.',
+              '5. Reconnect RDP once after the session starts so the lighter RDP settings apply.',
+              '',
+              'The VM has no graphics card, so it decodes the video with its CPU and then',
+              'encodes the screen again for RDP. The GeForce NOW app on your phone avoids that.'
+          )
+          Set-Content -Path 'C:\Users\Public\Desktop\GeForce-NOW-Tips.txt' -Value $tips -Encoding UTF8
+          Write-Host 'GeForce NOW tuning applied.'
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 10. Mesa3D software OpenGL
+      # ------------------------------------------------------------------
+      - name: Graphics (Mesa3D OpenGL 4.6, software)
+        if: ${{ (inputs.grafis || 'ya') != 'tidak' }}
+        timeout-minutes: 15
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+          if (-not (Test-Path $sevenZip)) {
+              . C:\ci\retry.ps1
+              Install-Retry '7zip'
+          }
+
+          $hdr = @{ 'User-Agent' = 'rdp-workflow' }
+          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest' -Headers $hdr
+          $asset = $rel.assets | Where-Object { $_.name -like '*release-msvc.7z' } | Select-Object -First 1
+          if (-not $asset) { throw 'Mesa3D release asset not found.' }
+
+          $archive = Join-Path $env:TEMP $asset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+          & $sevenZip x $archive -o'C:\Mesa3D' -y | Out-Null
+
+          [Environment]::SetEnvironmentVariable('GALLIUM_DRIVER', 'llvmpipe', 'Machine')
+          [Environment]::SetEnvironmentVariable('MESA_GL_VERSION_OVERRIDE', '4.6', 'Machine')
+          [Environment]::SetEnvironmentVariable('MESA_GLSL_VERSION_OVERRIDE', '460', 'Machine')
+
+          $dlls = @('opengl32.dll','libgallium_wgl.dll','libglapi.dll')
+          $javaBins = Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -ErrorAction SilentlyContinue |
+              ForEach-Object { Join-Path $_.FullName 'bin' } | Where-Object { Test-Path $_ }
+          foreach ($bin in $javaBins) {
+              foreach ($d in $dlls) {
+                  $src = Join-Path 'C:\Mesa3D\x64' $d
+                  if (Test-Path $src) { Copy-Item $src $bin -Force }
+              }
+              Write-Host "Mesa copied to $bin"
+          }
+
+          Write-Host 'Mesa3D ready. Files are in C:\Mesa3D\x64'
+
+      # ------------------------------------------------------------------
+      # 11. MuMu Player (best effort, needs virtualization)
+      # ------------------------------------------------------------------
+      - name: MuMu Player (best effort)
+        if: ${{ (inputs.mumu || 'tidak') == 'ya' }}
+        timeout-minutes: 30
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . C:\ci\emu.ps1
+          New-WebShortcut 'Download MuMu Player (official site)' 'https://www.mumuplayer.com'
+
+          $ok = Install-ViaWinget 'MuMu' 'MuMu'
+          if (-not $ok) { $ok = Install-ViaChoco @('mumuplayer', 'mumu-player', 'mumuplayer12') }
+
+          $exe = Get-ChildItem 'C:\Program Files\Netease', 'C:\Program Files\MuMu*' -Filter 'MuMuPlayer.exe' -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+          if ($exe) {
+              Write-Host "MuMu Player installed at: $($exe.FullName)"
+          } else {
+              Write-Host 'MuMu Player could not be installed automatically.'
+              Write-Host 'On the RDP desktop, open the "Download MuMu Player" link and install it. The OpenGL fix applies itself within 5 minutes.'
+          }
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 12. OpenGL fix (Mesa3D) for emulators, Minecraft and Blender.
+      #     Runs now AND automatically every 5 minutes.
+      # ------------------------------------------------------------------
+      - name: OpenGL fix (Mesa3D for emulators, Minecraft, Blender - runs automatically)
+        if: ${{ (inputs.grafis || 'ya') != 'tidak' }}
+        timeout-minutes: 5
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $helper = @'
+          param([switch]$Kill)
+
+          $mesa = 'C:\Mesa3D'
+          if (-not (Test-Path "$mesa\x64")) { exit 0 }
+          $log = 'C:\Mesa3D\auto-fix.log'
+
+          if ($Kill) {
+              $pattern = '^(HD-|Bluestacks|dnplayer|LdVBox|LDPlayer|MuMu|blender|javaw)'
+              Get-Process -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Name -match $pattern } |
+                  Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+
+          function Get-Arch($path) {
+              try {
+                  $fs = [IO.File]::OpenRead($path)
+                  $br = New-Object IO.BinaryReader($fs)
+                  $fs.Seek(0x3C, 'Begin') | Out-Null
+                  $pe = $br.ReadInt32()
+                  $fs.Seek($pe + 4, 'Begin') | Out-Null
+                  $m = $br.ReadUInt16()
+                  $br.Close(); $fs.Close()
+                  if ($m -eq 0x8664) { 'x64' } elseif ($m -eq 0x14c) { 'x86' } else { $null }
+              } catch { $null }
+          }
+
+          # Folders to fix: emulators, Blender, Java and Minecraft runtimes
+          $roots = @('C:\LDPlayer', 'D:\LDPlayer')
+          $roots += 'C:\Program Files\Blender Foundation'
+          $roots += 'C:\Program Files\Eclipse Adoptium'
+          $roots += 'C:\Program Files (x86)\Minecraft Launcher\runtime'
+
+          $pf = Get-ChildItem 'C:\Program Files', 'C:\Program Files (x86)' -Directory -ErrorAction SilentlyContinue
+          $emu = $pf | Where-Object { $_.Name -match '^(BlueStacks_nxt|LDPlayer|Netease|MuMu)' }
+          foreach ($e in $emu) { $roots += $e.FullName }
+
+          $pkg = 'AppData\Local\Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime'
+          foreach ($u in (Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue)) {
+              $roots += Join-Path $u.FullName 'AppData\Roaming\.minecraft\runtime'
+              $roots += Join-Path $u.FullName $pkg
+          }
+          $roots = $roots | Where-Object { $_ -and (Test-Path $_) } | Sort-Object -Unique
+          if (-not $roots) { exit 0 }
+
+          $dlls = 'opengl32.dll', 'libgallium_wgl.dll', 'libglapi.dll'
+          foreach ($root in $roots) {
+              $exes = Get-ChildItem $root -Filter *.exe -Recurse -ErrorAction SilentlyContinue
+              $groups = $exes | Group-Object DirectoryName
+              foreach ($g in $groups) {
+                  $archs = $g.Group | ForEach-Object { Get-Arch $_.FullName } |
+                      Where-Object { $_ } | Sort-Object -Unique
+                  if (-not $archs) { continue }
+                  $arch = if ($archs -contains 'x64') { 'x64' } else { 'x86' }
+                  $srcDir = Join-Path $mesa $arch
+                  if (-not (Test-Path $srcDir)) { continue }
+                  $copied = $false
+                  foreach ($f in $dlls) {
+                      $s = Join-Path $srcDir $f
+                      $d = Join-Path $g.Name $f
+                      if (-not (Test-Path $s)) { continue }
+                      if ((Test-Path $d) -and ((Get-Item $d).Length -eq (Get-Item $s).Length)) { continue }
+                      try { Copy-Item $s $d -Force -ErrorAction Stop; $copied = $true }
+                      catch { Add-Content $log "$(Get-Date -Format 's') could not copy $f to $($g.Name): $($_.Exception.Message)" }
+                  }
+                  if ($copied) {
+                      $msg = "$(Get-Date -Format 's') Mesa ($arch) copied to $($g.Name)"
+                      Write-Host $msg
+                      Add-Content $log $msg
+                  }
+              }
+          }
+
+          $vars = @(@('GALLIUM_DRIVER','llvmpipe'), @('MESA_GL_VERSION_OVERRIDE','4.6'), @('MESA_GLSL_VERSION_OVERRIDE','460'))
+          foreach ($kv in $vars) {
+              if ([Environment]::GetEnvironmentVariable($kv[0], 'Machine') -ne $kv[1]) {
+                  [Environment]::SetEnvironmentVariable($kv[0], $kv[1], 'Machine')
+              }
+          }
+          '@
+          New-Item -ItemType Directory -Force -Path 'C:\Mesa3D' | Out-Null
+          Set-Content -Path 'C:\Mesa3D\fix-emulator-opengl.ps1' -Value $helper -Encoding UTF8
+
+          # Run once now
+          powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\Mesa3D\fix-emulator-opengl.ps1'
+
+          # Run automatically every 5 minutes for the whole session (hidden, as SYSTEM)
+          $tr = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Mesa3D\fix-emulator-opengl.ps1'
+          schtasks /Create /TN 'MesaEmulatorFix' /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /TR $tr /F
+          Write-Host 'Automatic OpenGL fix scheduled every 5 minutes.'
+
+          # Manual button on the desktop (this one also closes the programs first)
+          $args2 = "'-ExecutionPolicy Bypass -File C:\Mesa3D\fix-emulator-opengl.ps1 -Kill'"
+          $cmd = "@echo off`r`npowershell -Command `"Start-Process powershell -Verb RunAs -ArgumentList $args2`"`r`n"
+          Set-Content -Path 'C:\Users\Public\Desktop\Fix-OpenGL.cmd' -Value $cmd -Encoding ASCII
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 13. Desktop shortcuts for installed apps
+      # ------------------------------------------------------------------
+      - name: Desktop shortcuts
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $desk = 'C:\Users\Public\Desktop'
+          New-Item -ItemType Directory -Force -Path $desk | Out-Null
+          $shell = New-Object -ComObject WScript.Shell
+
+          function Find-Exe($folders, $name) {
+              foreach ($f in $folders) {
+                  if (Test-Path $f) {
+                      $hit = Get-ChildItem $f -Filter $name -Recurse -ErrorAction SilentlyContinue |
+                          Select-Object -First 1
+                      if ($hit) { return $hit.FullName }
+                  }
+              }
+              return $null
+          }
+
+          function New-Shortcut($name, $target) {
+              if (-not $target -or -not (Test-Path $target)) {
+                  Write-Host "Skip $name (not installed)"
+                  return
+              }
+              $lnk = $shell.CreateShortcut((Join-Path $desk "$name.lnk"))
+              $lnk.TargetPath = $target
+              $lnk.WorkingDirectory = Split-Path $target
+              $lnk.Save()
+              Write-Host "Shortcut created: $name"
+          }
+
+          $blender = Find-Exe @('C:\Program Files\Blender Foundation') 'blender.exe'
+          $mu = Find-Exe @('C:\Program Files\Netease', 'C:\Program Files\MuMu') 'MuMuPlayer.exe'
+          $mc = 'C:\Program Files (x86)\Minecraft Launcher\MinecraftLauncher.exe'
+          $steam = 'C:\Program Files (x86)\Steam\steam.exe'
+
+          New-Shortcut 'Blender' $blender
+          New-Shortcut 'MuMu Player' $mu
+          New-Shortcut 'Minecraft Launcher' $mc
+          New-Shortcut 'Steam' $steam
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 14. Keep the session alive (counted from the job start)
+      # ------------------------------------------------------------------
+      - name: Keep session alive (this part)
+        shell: pwsh
+        run: |
+          # Leave 25 minutes at the end for signing out and saving your files (15 if saving is off)
+          $maxPart = 335
+          if ($env:SAVE_STATE -eq 'tidak') { $maxPart = 345 }
+          $total = 560
+          if ($env:DUR -match '^\d+$') { $total = [int]$env:DUR }
+          if ($total -gt 720) { $total = 720 }
+          if ($total -lt 10)  { $total = 10 }
+
+          $start = [DateTimeOffset]::FromUnixTimeSeconds([long]$env:JOB_START).UtcDateTime
+          $thisPart = [Math]::Min($total, $maxPart)
+          $remaining = $total - $thisPart
+          "REMAINING=$remaining" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          $end = $start.AddMinutes($thisPart)
+          Write-Host "This part ends at $end UTC ($thisPart min after job start). Remaining after this part: $remaining min."
+
+          while ((Get-Date).ToUniversalTime() -lt $end) {
+              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] RDP active - IP: $($env:TAILSCALE_IP)"
+              Start-Sleep -Seconds 300
+          }
+
+      # ------------------------------------------------------------------
+      # 15. Sign out of everything (also runs if the session is cancelled or fails).
+      #     Happens BEFORE the files are saved, so no logins end up in the save.
+      # ------------------------------------------------------------------
+      - name: Sign out of everything (log off, close apps, delete logins and emulator accounts)
+        if: ${{ always() }}
+        timeout-minutes: 10
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $user = $env:RDP_USER
+
+          Write-Host '[1/4] Logging off the RDP user'
+          $pattern = '^\s*>?\s*' + [regex]::Escape($user) + '\s+.*?\s(\d+)\s+(Active|Disc)'
+          foreach ($line in @(quser 2>$null)) {
+              if ($line -match $pattern) {
+                  Write-Host "Logging off session $($Matches[1])"
+                  logoff $Matches[1] 2>$null
+              }
+          }
+          Start-Sleep -Seconds 8
+
+          Write-Host '[2/4] Closing leftover apps and emulator services'
+          $apps = '^(chrome|msedge|firefox|brave|opera|discord|steam|MinecraftLauncher|TLauncher|javaw|EpicGamesLauncher|GeForceNOW|MuMu|HD-|BlueStacks|dnplayer|LdVBox|LDPlayer|Nemu|mpv)'
+          Get-Process -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -match $apps } |
+              Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+
+          Write-Host '[3/4] Deleting saved logins and accounts'
+          function Remove-Safe($p) {
+              $items = @(Get-Item -Path $p -Force -ErrorAction SilentlyContinue)
+              foreach ($i in $items) {
+                  try {
+                      Remove-Item -LiteralPath $i.FullName -Recurse -Force -ErrorAction Stop
+                      Write-Host "Removed $($i.FullName)"
+                  } catch { Write-Host "Could not remove $($i.FullName)" }
+              }
+          }
+
+          # Every normal user profile except the account this job runs as
+          $profiles = Get-ChildItem 'C:\Users' -Directory -Force -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -notin @('Public', 'Default', 'Default User', 'All Users', $env:USERNAME) }
+
+          $rel = @(
+              'AppData\Local\Google\Chrome\User Data',
+              'AppData\Local\Microsoft\Edge\User Data',
+              'AppData\Local\BraveSoftware',
+              'AppData\Roaming\Opera Software',
+              'AppData\Local\Opera Software',
+              'AppData\Roaming\Mozilla\Firefox',
+              'AppData\Local\Mozilla\Firefox',
+              'AppData\Roaming\discord',
+              'AppData\Roaming\discordcanary',
+              'AppData\Roaming\discordptb',
+              'AppData\Local\EpicGamesLauncher\Saved',
+              'AppData\Local\Steam',
+              'AppData\Roaming\.minecraft\launcher_accounts.json',
+              'AppData\Roaming\.minecraft\launcher_accounts_microsoft_store.json',
+              'AppData\Roaming\.minecraft\launcher_msa_credentials.bin',
+              'AppData\Roaming\.minecraft\TlauncherProfiles.json',
+              'AppData\Roaming\.minecraft\tlauncher_profiles.json',
+              'AppData\Roaming\.tlauncher',
+              'AppData\Local\Roblox',
+              'AppData\Local\NVIDIA Corporation\*GeForce*NOW*',
+              'AppData\Roaming\NVIDIA\*GeForce*NOW*',
+              'AppData\Roaming\Microsoft\Credentials',
+              'AppData\Local\Microsoft\Credentials',
+              'AppData\Roaming\Microsoft\Vault',
+              'AppData\Local\Microsoft\Vault',
+              'AppData\Local\Microsoft\IdentityCache',
+              'AppData\Local\Microsoft\OneAuth',
+              'AppData\Local\Netease',
+              'AppData\Roaming\Netease',
+              'AppData\Local\MuMu*',
+              'AppData\Roaming\MuMu*',
+              'Documents\MuMu*',
+              'AppData\Local\BlueStacks*',
+              'AppData\Roaming\BlueStacks*',
+              'Documents\XuanZhi*',
+              'Documents\LDPlayer*',
+              'AppData\Roaming\leidian*'
+          )
+          foreach ($p in $profiles) {
+              foreach ($r in $rel) { Remove-Safe (Join-Path $p.FullName $r) }
+          }
+
+          $global = @(
+              'C:\Program Files\Netease\MuMu*\vms',
+              'C:\Program Files\MuMu*\vms',
+              'C:\ProgramData\Netease',
+              'C:\ProgramData\MuMu*',
+              'C:\ProgramData\BlueStacks*',
+              'C:\LDPlayer\LDPlayer*\vms',
+              'D:\LDPlayer\LDPlayer*\vms',
+              'C:\Program Files (x86)\Steam\config\loginusers.vdf',
+              'C:\Program Files (x86)\Steam\config\config.vdf',
+              'C:\Program Files (x86)\Steam\ssfn*'
+          )
+          foreach ($g in $global) { Remove-Safe $g }
+
+          Write-Host '[4/4] Clearing saved sign-ins in the registry'
+          foreach ($p in $profiles) {
+              $hive = Join-Path $p.FullName 'NTUSER.DAT'
+              if (-not (Test-Path $hive)) { continue }
+              reg load 'HKU\SignoutTmp' $hive 2>$null | Out-Null
+              if ($LASTEXITCODE -ne 0) { Write-Host "Could not open the settings of $($p.Name)"; continue }
+              $steam = 'Registry::HKEY_USERS\SignoutTmp\Software\Valve\Steam'
+              foreach ($v in @('AutoLoginUser', 'RememberPassword')) {
+                  Remove-ItemProperty -Path $steam -Name $v -ErrorAction SilentlyContinue
+              }
+              Remove-Item 'Registry::HKEY_USERS\SignoutTmp\Software\Roblox Corporation' -Recurse -Force -ErrorAction SilentlyContinue
+              Remove-Item 'Registry::HKEY_USERS\SignoutTmp\Software\Microsoft\Terminal Server Client' -Recurse -Force -ErrorAction SilentlyContinue
+              [gc]::Collect()
+              Start-Sleep -Seconds 1
+              reg unload 'HKU\SignoutTmp' | Out-Null
+          }
+          Write-Host 'Sign-out cleanup finished.'
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 16. Save your files (runs when save_state is ya or baru)
+      # ------------------------------------------------------------------
+      - name: Collect files to save
+        if: ${{ always() && (inputs.save_state || 'ya') != 'tidak' }}
+        timeout-minutes: 20
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $user = $env:RDP_USER
+          $stage = 'C:\RDPState'
+          $prof = "C:\Users\$user"
+
+          Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path "$stage\profile", "$stage\extra" | Out-Null
+
+          # Skip caches and anything that can hold a login
+          $skip = @('Cache', 'Code Cache', 'GPUCache', 'ShaderCache', 'GrShaderCache', 'DawnCache',
+                    'Service Worker', 'Crashpad', 'CrashPomp', 'Temp',
+                    'discord', 'discordcanary', 'discordptb', 'Mozilla', 'Opera Software',
+                    'Credentials', 'Vault', '.tlauncher')
+          $folders = @('Desktop', 'Documents', 'Downloads', 'Pictures', 'Videos', 'Music',
+                       'Favorites', 'Saved Games', 'AppData\Roaming')
+
+          if (Test-Path $prof) {
+              foreach ($f in $folders) {
+                  $src = Join-Path $prof $f
+                  if (Test-Path $src) {
+                      robocopy $src "$stage\profile\$f" /E /R:1 /W:1 /NFL /NDL /NP /XJ /XD $skip | Out-Null
+                  }
+              }
+          } else {
+              Write-Host "User folder $prof not found (nobody logged in this session)."
+          }
+
+          # Extra folders from the save_paths option
+          $map = @{}
+          foreach ($p in ($env:EXTRA_SAVE_PATHS -split ';')) {
+              $p = $p.Trim()
+              if ($p -and (Test-Path $p)) {
+                  $key = ($p -replace '[:\\/ ]', '_')
+                  robocopy $p "$stage\extra\$key" /E /R:1 /W:1 /NFL /NDL /NP /XJ | Out-Null
+                  $map[$key] = $p
+              } elseif ($p) {
+                  Write-Host "Extra path not found, skipped: $p"
+              }
+          }
+          $map | ConvertTo-Json | Set-Content "$stage\extra\map.json" -Encoding UTF8
+
+          $size = (Get-ChildItem $stage -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+          if (-not $size) { $size = 0 }
+          $gb = [math]::Round($size / 1GB, 2)
+          Write-Host "Size to save: $gb GB"
+
+          if ($size -lt 100KB) {
+              Write-Host 'Almost nothing to save. Keeping the previous save as it is.'
+              'STATE_OK=0' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } elseif ($gb -gt 8) {
+              Write-Host "Too big to save ($gb GB, limit 8 GB). Move big files out or shorten save_paths. Keeping the previous save."
+              'STATE_OK=0' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } else {
+              'STATE_OK=1' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+
+          if ($env:GITHUB_STEP_SUMMARY) {
+              "- **Files to save:** $gb GB" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+          exit 0
+
+      - name: Save files for next time (upload to cache)
+        id: save
+        if: ${{ always() && (inputs.save_state || 'ya') != 'tidak' && env.STATE_OK == '1' }}
+        timeout-minutes: 20
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: C:\RDPState
+          key: rdpstate-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Delete old saves (keep the newest 2)
+        if: ${{ always() && steps.save.outcome == 'success' }}
+        shell: pwsh
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ids = gh cache list --key rdpstate- --sort created_at --order desc --limit 100 --json id --jq '.[].id'
+          $i = 0
+          foreach ($id in $ids) {
+              $i++
+              if ($i -gt 2) {
+                  gh cache delete $id
+                  Write-Host "Deleted old save $id"
+              }
+          }
+          exit 0
+
+      # ------------------------------------------------------------------
+      # 17. Start the next part if time remains (after the save is done)
+      # ------------------------------------------------------------------
+      - name: Start next part (only if time remains)
+        if: ${{ success() }}
+        shell: pwsh
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUTS_JSON: ${{ toJson(inputs) }}
+        run: |
+          $rem = 0
+          if ($env:REMAINING -match '^\d+$') { $rem = [int]$env:REMAINING }
+          if ($rem -lt 10) {
+              Write-Host 'No time left. Session finished.'
+              exit 0
+          }
+          Write-Host "Starting next part: $rem min."
+
+          $in = $env:INPUTS_JSON | ConvertFrom-Json
+          $ghArgs = @('workflow', 'run', 'Remain.yml', '--ref', $env:REF_NAME, '-f', "durasi_menit=$rem")
+          foreach ($p in $in.PSObject.Properties) {
+              if ($p.Name -eq 'durasi_menit') { continue }
+              $val = "$($p.Value)"
+              # The next part must restore what this part just saved
+              if ($p.Name -eq 'save_state' -and $val -eq 'baru') { $val = 'ya' }
+              if ($val -eq '') { continue }
+              $ghArgs += '-f'
+              $ghArgs += "$($p.Name)=$val"
+          }
+          & gh @ghArgs
+
+      # ------------------------------------------------------------------
+      # 18. Final sign-out: lock the RDP account and log out of Tailscale
+      # ------------------------------------------------------------------
+      - name: Final sign-out (lock RDP account, log out of Tailscale)
+        if: ${{ always() }}
+        timeout-minutes: 5
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $user = $env:RDP_USER
+
+          # Lock the RDP account so nobody can log in again
+          net user $user /active:no | Out-Null
+          Write-Host "Account $user locked."
+
+          # Remove helper tasks
+          foreach ($t in @('MesaEmulatorFix', 'StopLiveWallpaper', 'WallpaperApplyUser')) {
+              schtasks /Delete /TN $t /F 2>$null | Out-Null
+          }
+
+          # Log out of Tailscale (this machine leaves your account)
+          $ts = Join-Path (Join-Path $env:ProgramFiles 'Tailscale') 'tailscale.exe'
+          if (Test-Path $ts) {
+              & $ts logout
+              Write-Host 'Tailscale logged out.'
+          }
+          exit 0
